@@ -100,7 +100,7 @@ Gamepads are read through [SDL3](https://libsdl.org), the game never talks to th
 | Unlocked resolutions | Every display mode of 640x480 and up is offered. The game used to hide modes behind a video memory estimate from 2000. |
 | Largest mode | The resolution list skipped the last entry of the driver mode table, usually the native resolution in 32 bit, so it was only offered in 16 bit. |
 | Race resolution | Races can use the Options resolution, the desktop resolution or any fixed size, in 16 or 32 bit color. |
-| Widescreen menus | Menus leave the 640x480 letterbox and use the live resolution. Controls fill the height and stretch to `MenuUiMaxAspect`. `MenuUiStretch = screen` stretches them to the full screen. Backgrounds zoom to fill the sides. |
+| Widescreen menus | Menus leave the 640x480 letterbox and use the live resolution. Controls fill the height and stretch to `MenuUiMaxAspect`. `MenuUiStretch = screen` stretches them to the full screen. Backgrounds keep their tile order and zoom to fill the sides. The bottom black bar stays on every menu. The boot picture scales to the screen height and is centered. |
 | Menu field of view | `MenuFovMultiplier` scales the menu camera after Hor+. `1.0` keeps the stock 75 degree view. `FovMultiplier` still applies to races only. |
 
 ### HUD

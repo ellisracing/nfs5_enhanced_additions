@@ -795,8 +795,39 @@ namespace nfs5::game
             0x005372A0, "8B 44 24 04 83 EC 10"
         };
 
-        // Non zero while the front end runs.
+        // Non zero while the front end runs. The value is the front-end object.
         inline constexpr GameAddr FRONT_END = 0x0065B928;
+
+        // Background window of the front-end object, painted before the screen and the bottom bar.
+        inline constexpr std::size_t FRONT_END_BACKGROUND = 0xE4;
+
+        // Boot loadscrn tiles. cdecl, shape, x, y, width, height. The game scaler writes the destination rect.
+        inline constexpr Site BOOT_TILE_BLIT =
+        {
+            0x00563440, "81 EC 18 04 00 00 53 8B 9C 24 2C 04 00 00 55 56 57 8B BC 24 2C 04 00 00 33 C0"
+        };
+
+        // 'call [edx+3Ch]' that paints the background window.
+        inline constexpr Site BACKGROUND_PAINT =
+        {
+            0x004D30E0, "8B 11 8D 44 24 10 50 FF 52 3C"
+        };
+
+        // First instruction after that paint, 'mov ecx, [esi+0DCh]'.
+        inline constexpr Site BACKGROUND_PAINT_END =
+        {
+            0x004D30EA, "8B 8E DC 00 00 00"
+        };
+
+        // Window::draw, thiscall, one stack argument.
+        inline constexpr Site WINDOW_DRAW =
+        {
+            0x00528760, "83 EC 08 ? ? ? 56 57 8B F9 50"
+        };
+
+        // Software blit clip, right and bottom, in pixels.
+        inline constexpr GameAddr BLIT_CLIP_RIGHT = 0x005DE63C;
+        inline constexpr GameAddr BLIT_CLIP_BOTTOM = 0x005DE640;
 
         // Control rectangle [l, t, r, b] into '*out', thiscall.
         inline constexpr GameAddr CONTROL_RECT = 0x004C8670;

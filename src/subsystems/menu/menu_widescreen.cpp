@@ -5,6 +5,13 @@
 #include <cstring>
 #include <vector>
 
+#if defined( _MSC_VER )
+#include <intrin.h>
+#define NFS5_RETURN_ADDRESS() reinterpret_cast< std::uintptr_t >( _ReturnAddress() )
+#else
+#define NFS5_RETURN_ADDRESS() reinterpret_cast< std::uintptr_t >( __builtin_return_address( 0 ) )
+#endif
+
 #include "../../core/log.h"
 #include "../../game/addresses.h"
 #include "../../game/thrash.h"
@@ -120,30 +127,76 @@ namespace nfs5
             std::memcpy( vertex + 4, &y, sizeof( y ) );
         }
 
-        // Tall backdrop pieces, including the mirrored halves, cover the live sides.
-        // Smaller widgets stay on the stretched UI canvas.
-        bool PrimitiveIsBackground(
-            const std::uint8_t * const * corners,
-            int count
+        // Set while the front-end background window is painting. Every tile of that
+        // window keeps its place and shares one cover transform. The bottom bar and
+        // the screen controls are painted afterwards and stay on the UI canvas.
+        bool s_BackgroundPaint = false;
+        int s_BackgroundDrawDepth = 0;
+
+        void * BackgroundWindow()
+        {
+            auto * front_end = hook::Ref<std::uint8_t *>( game::menu::FRONT_END );
+
+            if (front_end == nullptr)
+                return nullptr;
+
+            return *reinterpret_cast<void * *>( front_end + game::menu::FRONT_END_BACKGROUND );
+        }
+
+        bool BackgroundPass()
+        {
+            return s_BackgroundPaint || s_BackgroundDrawDepth > 0;
+        }
+
+        bool BootTileReturn(
+            std::uintptr_t caller
         )
         {
-            float min_x = DESIGN_WIDTH;
-            float min_y = DESIGN_HEIGHT;
-            float max_x = 0.0f;
-            float max_y = 0.0f;
-
-            for (int i = 0; i < count; ++i)
+            switch (caller)
             {
-                float x = 0.0f;
-                float y = 0.0f;
-                ReadPoint( corners[i], x, y );
-                min_x = std::min( min_x, x );
-                min_y = std::min( min_y, y );
-                max_x = std::max( max_x, x );
-                max_y = std::max( max_y, y );
+            case 0x004DD7D4:
+            case 0x004DD84E:
+            case 0x004DD8C0:
+            case 0x004DD92F:
+            case 0x004DD9B0:
+            case 0x004DDB01:
+            case 0x004DDB42:
+            case 0x004DDB89:
+            case 0x004DDBD6:
+            case 0x004DDC23:
+                return true;
+            default:
+                return false;
             }
+        }
 
-            return (max_x - min_x) >= DESIGN_WIDTH * 0.45f && (max_y - min_y) >= DESIGN_HEIGHT * 0.85f;
+        void BootScreenSize(
+            int & width,
+            int & height
+        )
+        {
+            width = hook::Ref<int>( game::var::SCREEN_WIDTH );
+            height = hook::Ref<int>( game::var::SCREEN_HEIGHT );
+            const int display_width = hook::Ref<int>( game::hud::DISPLAY_WIDTH );
+            const int display_height = hook::Ref<int>( game::hud::DISPLAY_HEIGHT );
+
+            if (display_width > width)
+                width = display_width;
+
+            if (display_height > height)
+                height = display_height;
+
+            if (width <= 640 || height <= 480)
+            {
+                int menu_width = 0;
+                int menu_height = 0;
+
+                if (Widescreen::GetInstance().GetMenuResolution( menu_width, menu_height ))
+                {
+                    width = std::max( width, menu_width );
+                    height = std::max( height, menu_height );
+                }
+            }
         }
 
         bool PrimitiveIsMenu(
@@ -464,6 +517,15 @@ namespace nfs5
             return;
         }
 
+        // Menu pictures become design-space quads. Leave them at 640x480 so the
+        // draw hooks can place the background and the controls. Scaling here first
+        // would put those quads outside the menu canvas.
+        if (self.CurrentLayout().m_Active)
+        {
+            self.m_ShapeHook->ccall< void >( shape, x, y );
+            return;
+        }
+
         const int screen_width = hook::Ref< int >( game::var::SCREEN_WIDTH );
         const int screen_height = hook::Ref< int >( game::var::SCREEN_HEIGHT );
         const int source_width = *reinterpret_cast<const std::int16_t *>( shape + 4 );
@@ -513,7 +575,7 @@ namespace nfs5
             return;
         }
 
-        const bool background = PrimitiveIsBackground( corners, 4 );
+        const bool background = BackgroundPass();
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped[4][64];
 
@@ -543,8 +605,7 @@ namespace nfs5
             return;
         }
 
-        const std::uint8_t * corners[2] = { a, b };
-        const bool background = PrimitiveIsBackground( corners, 2 );
+        const bool background = BackgroundPass();
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped_a[64];
         std::uint8_t mapped_b[64];
@@ -576,7 +637,7 @@ namespace nfs5
             return;
         }
 
-        const bool background = PrimitiveIsBackground( corners, 3 );
+        const bool background = BackgroundPass();
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped[3][64];
 
@@ -611,8 +672,9 @@ namespace nfs5
         std::uint8_t mapped_b[64];
         std::memcpy( mapped_a, pa, stride );
         std::memcpy( mapped_b, pb, stride );
-        MapVertex( mapped_a, layout, false );
-        MapVertex( mapped_b, layout, false );
+        const bool background = BackgroundPass();
+        MapVertex( mapped_a, layout, background );
+        MapVertex( mapped_b, layout, background );
         original( mapped_a, mapped_b );
     }
 
@@ -657,10 +719,6 @@ namespace nfs5
 
             bool any = false;
             bool all = true;
-            float min_x = DESIGN_WIDTH;
-            float min_y = DESIGN_HEIGHT;
-            float max_x = 0.0f;
-            float max_y = 0.0f;
 
             for (int i = 0; i <= highest; ++i)
             {
@@ -672,19 +730,10 @@ namespace nfs5
                     continue;
                 }
 
-                float x = 0.0f;
-                float y = 0.0f;
-                ReadPoint( vertex, x, y );
-                min_x = std::min( min_x, x );
-                min_y = std::min( min_y, y );
-                max_x = std::max( max_x, x );
-                max_y = std::max( max_y, y );
                 any = true;
             }
 
-            const bool background = any && all
-                && (max_x - min_x) >= DESIGN_WIDTH * 0.45f
-                && (max_y - min_y) >= DESIGN_HEIGHT * 0.85f;
+            const bool background = any && all && BackgroundPass();
 
             for (int i = 0; i <= highest; ++i)
             {
@@ -780,7 +829,7 @@ namespace nfs5
                 return;
             }
 
-            MapVertex( vertex, layout, false );
+            MapVertex( vertex, layout, BackgroundPass() );
         }
 
         original( count, mapped.data() );
@@ -816,7 +865,7 @@ namespace nfs5
                 return;
             }
 
-            MapVertex( vertex, layout, false );
+            MapVertex( vertex, layout, BackgroundPass() );
         }
 
         original( count, mapped.data() );
@@ -843,8 +892,7 @@ namespace nfs5
             float top = static_cast<float>( y0 );
             float right = static_cast<float>( x1 );
             float bottom = static_cast<float>( y1 );
-            const bool background = (x1 - x0) >= static_cast<int>( DESIGN_WIDTH * 0.45f )
-                && (y1 - y0) >= static_cast<int>( DESIGN_HEIGHT * 0.85f );
+            const bool background = BackgroundPass();
             MapPoint( layout, left, top, background );
             MapPoint( layout, right, bottom, background );
             return original( static_cast<int>( std::lround( left ) ), static_cast<int>( std::lround( top ) ),
@@ -852,6 +900,94 @@ namespace nfs5
         }
 
         return original( x0, y0, x1, y1 );
+    }
+
+    void __cdecl MenuWidescreen::BootTileHook(
+        const void * shape,
+        std::int32_t x,
+        std::int32_t y,
+        std::int32_t width,
+        std::int32_t height
+    )
+    {
+        MenuWidescreen & self = GetInstance();
+        const auto caller = NFS5_RETURN_ADDRESS();
+
+        int screen_width = 0;
+        int screen_height = 0;
+        BootScreenSize( screen_width, screen_height );
+
+        if (shape == nullptr || !BootTileReturn( caller ) || screen_width <= 640 || screen_height <= 480
+            || width == 0 || height == 0)
+        {
+            self.m_BootTileHook->ccall< void >( shape, x, y, width, height );
+            return;
+        }
+
+        // The 45 loadscrn tiles assemble to 640x480. Scale that picture to the screen
+        // height and center it. Shared edges use the same rounding so the tiles stay joined.
+        const float scale = static_cast<float>( screen_height ) / DESIGN_HEIGHT;
+        const float origin_x = (static_cast<float>( screen_width ) - DESIGN_WIDTH * scale) * 0.5f;
+        const int left = static_cast<int>( std::lround( origin_x + static_cast<float>( x ) * scale ) );
+        const int top = static_cast<int>( std::lround( static_cast<float>( y ) * scale ) );
+        const int right = static_cast<int>( std::lround( origin_x + static_cast<float>( x + width ) * scale ) );
+        const int bottom = static_cast<int>( std::lround( static_cast<float>( y + height ) * scale ) );
+        const int mapped_width = right - left;
+        const int mapped_height = bottom - top;
+
+        if (mapped_width == 0 || mapped_height == 0)
+        {
+            self.m_BootTileHook->ccall< void >( shape, x, y, width, height );
+            return;
+        }
+
+        auto & clip_right = hook::Ref<int>( game::menu::BLIT_CLIP_RIGHT );
+        auto & clip_bottom = hook::Ref<int>( game::menu::BLIT_CLIP_BOTTOM );
+        const int saved_right = clip_right;
+        const int saved_bottom = clip_bottom;
+
+        if (clip_right < screen_width)
+            clip_right = screen_width;
+
+        if (clip_bottom < screen_height)
+            clip_bottom = screen_height;
+
+        self.m_BootTileHook->ccall< void >( shape, left, top, mapped_width, mapped_height );
+        clip_right = saved_right;
+        clip_bottom = saved_bottom;
+    }
+
+    void __fastcall MenuWidescreen::WindowDrawHook(
+        void * self,
+        void *,
+        void * paint
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        void * background = BackgroundWindow();
+        const bool mine = background != nullptr && self == background;
+
+        if (mine)
+            ++s_BackgroundDrawDepth;
+
+        owner.m_WindowHook->thiscall< void >( self, paint );
+
+        if (mine)
+            --s_BackgroundDrawDepth;
+    }
+
+    void MenuWidescreen::BackgroundPaintHook(
+        safetyhook::Context &
+    )
+    {
+        s_BackgroundPaint = true;
+    }
+
+    void MenuWidescreen::BackgroundPaintEndHook(
+        safetyhook::Context &
+    )
+    {
+        s_BackgroundPaint = false;
     }
 
     void MenuWidescreen::OnDriverLoaded(
@@ -964,6 +1100,26 @@ namespace nfs5
         if (!m_ShapeHook)
             LOG_ERROR( "Shape blit does not match, intro images stay 640x480" );
 
+        m_BootTileHook = hook::CreateInline( "BootTileBlit", game::menu::BOOT_TILE_BLIT.m_Address, game::menu::BOOT_TILE_BLIT.m_Signature,
+            reinterpret_cast<void *>( &BootTileHook ) );
+
+        if (!m_BootTileHook)
+            LOG_ERROR( "Boot tile blit does not match, the loadscrn picture stays in the top-left corner" );
+
+        m_WindowHook = hook::CreateInline( "MenuWindowDraw", game::menu::WINDOW_DRAW.m_Address, game::menu::WINDOW_DRAW.m_Signature,
+            reinterpret_cast<void *>( &WindowDrawHook ) );
+
+        if (!m_WindowHook)
+            LOG_ERROR( "Menu window draw does not match, background tiles may keep the UI stretch" );
+
+        m_BackgroundPaintHook = hook::CreateMid( "MenuBackgroundPaint", game::menu::BACKGROUND_PAINT.m_Address,
+            game::menu::BACKGROUND_PAINT.m_Signature, &BackgroundPaintHook );
+        m_BackgroundPaintEndHook = hook::CreateMid( "MenuBackgroundPaintEnd", game::menu::BACKGROUND_PAINT_END.m_Address,
+            game::menu::BACKGROUND_PAINT_END.m_Signature, &BackgroundPaintEndHook );
+
+        if (!m_BackgroundPaintHook || !m_BackgroundPaintEndHook)
+            LOG_ERROR( "Menu background paint does not match, background tiles may keep the UI stretch" );
+
         game::ThrashDriver::GetInstance().AddLoadListener( [this] ( HMODULE module )
         {
             OnDriverLoaded( module );
@@ -981,8 +1137,14 @@ namespace nfs5
     void MenuWidescreen::Uninstall()
     {
         RestoreDrawHooks();
+        m_BackgroundPaintEndHook.reset();
+        m_BackgroundPaintHook.reset();
+        m_WindowHook.reset();
+        m_BootTileHook.reset();
         m_ShapeHook.reset();
         m_MouseHook.reset();
+        s_BackgroundPaint = false;
+        s_BackgroundDrawDepth = 0;
         m_Installed = false;
     }
 }

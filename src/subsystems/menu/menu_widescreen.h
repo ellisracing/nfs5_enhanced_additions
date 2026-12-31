@@ -36,6 +36,10 @@ namespace nfs5
         WidescreenSettings m_Settings;
         std::unique_ptr<safetyhook::InlineHook> m_MouseHook;
         std::unique_ptr<safetyhook::InlineHook> m_ShapeHook;
+        std::unique_ptr<safetyhook::InlineHook> m_BootTileHook;
+        std::unique_ptr<safetyhook::InlineHook> m_WindowHook;
+        std::unique_ptr<safetyhook::MidHook> m_BackgroundPaintHook;
+        std::unique_ptr<safetyhook::MidHook> m_BackgroundPaintEndHook;
         bool m_Installed = false;
         bool m_DrawHooks = false;
 
@@ -68,6 +72,28 @@ namespace nfs5
             const std::uint8_t * shape,
             std::int32_t x,
             std::int32_t y
+        );
+
+        static void __cdecl BootTileHook(
+            const void * shape,
+            std::int32_t x,
+            std::int32_t y,
+            std::int32_t width,
+            std::int32_t height
+        );
+
+        static void __fastcall WindowDrawHook(
+            void * self,
+            void * edx,
+            void * paint
+        );
+
+        static void BackgroundPaintHook(
+            safetyhook::Context & context
+        );
+
+        static void BackgroundPaintEndHook(
+            safetyhook::Context & context
         );
 
         static void __stdcall DrawQuadHook(

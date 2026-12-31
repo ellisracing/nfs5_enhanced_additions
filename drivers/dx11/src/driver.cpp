@@ -1984,9 +1984,9 @@ namespace dx11z
         FromMovieYuv( static_cast<const std::uint8_t *>(pixels), static_cast<std::uint32_t>(pitch), m_MoviePixels.data(), static_cast<std::uint32_t>(width) * 4, width, height );
         m_Context->UpdateSubresource( m_MovieTexture.Get(), 0, nullptr, m_MoviePixels.data(), static_cast<UINT>(width) * 4, 0 );
 
-        // A movie as wide as the screen fills the window, in the aspect ratio of what is left
-        // after the black bars of the frame, the smallest bars seen so far.
-        if (m_ConfigMovieFill && x == 0 && width * scale == m_Width && m_BackBufferView && !::IsIconic( m_Window ))
+        // Intro and menu movies stay at the source size. Fill the window height and keep 4:3,
+        // even when the live menu mode is wider than the movie. Black bars inside the frame are cut.
+        if (m_ConfigMovieFill && width >= 160 && height >= 90 && m_BackBufferView && !::IsIconic( m_Window ))
         {
             int top = 0;
             int bottom = 0;

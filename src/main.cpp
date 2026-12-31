@@ -28,6 +28,7 @@
 #include "subsystems/detail/detail.h"
 #include "subsystems/text/text_quality.h"
 #include "subsystems/menu/menu_scroll.h"
+#include "subsystems/menu/menu_widescreen.h"
 #include "subsystems/menu/parts_catalog.h"
 #include "subsystems/movie/movie_upscale.h"
 #include "subsystems/camera/gt1_camera.h"
@@ -240,6 +241,7 @@ namespace nfs5
             }
 
             Widescreen::GetInstance().Install( settings.m_Widescreen );
+            MenuWidescreen::GetInstance().Install( settings.m_Widescreen );
             Detail::GetInstance().Install( settings.m_Detail );
             Framerate::GetInstance().Install( settings.m_Framerate );
             Interpolation::GetInstance().Install( settings.m_Framerate );
@@ -294,6 +296,7 @@ extern "C" BOOL WINAPI DllMain(
             nfs5::MovieUpscale::GetInstance().Uninstall();
             nfs5::parts_catalog::Uninstall();
             nfs5::MenuScroll::GetInstance().Uninstall();
+            nfs5::MenuWidescreen::GetInstance().Uninstall();
             nfs5::Gamepad::GetInstance().Uninstall();
             nfs5::IoHooks::GetInstance().Uninstall();
             nfs5::TextQuality::GetInstance().Uninstall();

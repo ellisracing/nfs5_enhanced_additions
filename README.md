@@ -71,7 +71,7 @@ needed any more. It emulates exactly what the stock driver did, the game itself 
 | Window modes | Borderless window over the whole monitor, exclusive fullscreen at the desktop resolution, or a resizable window. The display never switches to 640x480. |
 | VSync | `On` or `Off`. `Off` presents frames at once, with tearing where the display allows it. |
 | Alt+Tab | The game minimizes when another program is activated and comes back on return. The game no longer pulls itself back in front. |
-| Movies | The intro and menu movies are enlarged once on the GPU with a bicubic filter, from the original frame, instead of being doubled in software by the game. This removes the scan lines of the original, and a movie as wide as the screen fills the window with its black bars cut and its aspect ratio kept. `[Movie]` and `MovieFilter`, `MovieSharpness`, `MovieFill` under `[Dx11]` switch each part off. |
+| Movies | The intro and menu movies are enlarged once on the GPU with a bicubic filter, from the original frame, instead of being doubled in software by the game. This removes the scan lines of the original. `MovieFill` scales the 640x480 movie to the window height and keeps its aspect ratio. `[Movie]` and `MovieFilter`, `MovieSharpness`, `MovieFill` under `[Dx11]` switch each part off. |
 | High DPI | The window is DPI aware, so the picture is not stretched by Windows scaling. |
 | Clean exit | The device is released before the game unloads the driver, so the process always ends. |
 | Fast draw path | Repeated render states no longer split batches, geometry is streamed through ring buffers and pipeline objects are only rebound when they change. The sun glare test copies only the pixels it needs instead of scaling the whole frame down first. |
@@ -100,6 +100,8 @@ Gamepads are read through [SDL3](https://libsdl.org), the game never talks to th
 | Unlocked resolutions | Every display mode of 640x480 and up is offered. The game used to hide modes behind a video memory estimate from 2000. |
 | Largest mode | The resolution list skipped the last entry of the driver mode table, usually the native resolution in 32 bit, so it was only offered in 16 bit. |
 | Race resolution | Races can use the Options resolution, the desktop resolution or any fixed size, in 16 or 32 bit color. |
+| Widescreen menus | Menus leave the 640x480 letterbox and use the live resolution. Controls fill the height and stretch to `MenuUiMaxAspect`. `MenuUiStretch = screen` stretches them to the full screen. Backgrounds keep their tile order and zoom to fill the sides. The bottom black bar stays on every menu. The boot picture scales to the screen height and is centered. |
+| Menu field of view | `MenuFovMultiplier` scales the menu camera after Hor+. `1.0` keeps the stock 75 degree view. `FovMultiplier` still applies to races only. |
 
 ### HUD
 
@@ -205,8 +207,9 @@ with SilentPatch are skipped, so the two never patch the same code.
 
 ### 4. Play
 
-Start the game as usual and pick a resolution in *Options > Graphics*. Menus stay at 4:3, races
-use the wide resolution. The registry value that selects the game's driver is never written, the
+Start the game as usual and pick a resolution in *Options > Graphics*. Menus and races use that
+live resolution. Menu controls stay inside a centered band, 16:9 wide by default, and the extra
+width is the 3D background. The registry value that selects the game's driver is never written, the
 choice is made in `nfs5_enhanced.ini` every time the game starts.
 
 ---
@@ -222,7 +225,7 @@ Everything is set in `nfs5_enhanced.ini`, and every setting is explained in the 
 | `[Dx11]` | Internal resolution, antialiasing, anisotropic filtering, window mode and size, VSync, Alt+Tab behaviour, movie filter and fill. |
 | `[Affinity]` | Which threads are pinned and to which core. |
 | `[Timing]` | Precise game clock. |
-| `[Widescreen]` | Hor+, field of view, flares, resolution list, race resolution and color depth, car detail distance. |
+| `[Widescreen]` | Hor+, race and menu field of view, widescreen menus, menu UI width, flares, resolution list, race resolution and color depth, car detail distance. |
 | `[Framerate]` | Frame caps, interpolation. |
 | `[IO]`, `[Loading]` | Read chunk size, free space cache, optional `GameplayFixes` file overrides and CPU clock check. |
 | `[HudScaling]` | HUD size, text, gauge style, loading screen. |
@@ -239,7 +242,11 @@ Common adjustments:
 | I want | Set |
 |---|---|
 | The original field of view on a wide screen | `HorPlus = 0` |
-| A wider view | `FovMultiplier = 1.1` |
+| A wider race view | `FovMultiplier = 1.1` |
+| A wider menu view | `MenuFovMultiplier = 1.1` |
+| The old 640x480 menus | `WidescreenMenus = 0` |
+| Menu controls stretched only to 4:3 | `MenuUiMaxAspect = 4:3` |
+| Menu controls stretched to the full screen | `MenuUiStretch = screen` |
 | Races at the desktop resolution | `RaceResolution = desktop` |
 | A smaller or larger HUD | `ScaleMultiplier = 0.8` or `1.2` |
 | Softer or crisper text edges | `Sharpness = 0.3` or `1.2` |
@@ -255,7 +262,7 @@ Common adjustments:
 | The original occlusion test near walls | `OcclusionRange = 0` under `[Detail]` |
 | No mouse wheel scrolling in menu lists | `Scroll = 0` under `[Menu]` |
 | Movies as the game scales them | `Upscale = 0` under `[Movie]` |
-| Movies in 4:3, without filling the window | `MovieFill = 0` under `[Dx11]` |
+| Movies at the game size, without filling the window height | `MovieFill = 0` under `[Dx11]` |
 | Crisper or softer movies | `MovieSharpness = 50` or `20` under `[Dx11]` |
 
 > [!TIP]
@@ -271,7 +278,7 @@ Only used with the stock driver (`ThrashDriver = dx`). The included `DDrawCompat
 | `CpuAffinity` | `app` | A process wide pin also trapped DirectSound, DirectInput and the presentation thread on one core. NFS5 Enhanced pins only the game's threads. |
 | `CpuAffinityRotation` | `off` | Rotation rewrites the process mask and undoes the per thread pinning. |
 | `Antialiasing` | `msaa4x` | Better antialiasing. |
-| `ResolutionScale` | `display(1)` | The 640x480 menus, garage and showroom are rendered at full display resolution. |
+| `ResolutionScale` | `display(1)` | A frame smaller than the display, such as menus with `WidescreenMenus = 0`, is rendered at the size it covers on the display. |
 | `SpriteDetection`, `SpriteFilter`, `SpriteTexCoord` | `zconst`, `point`, `round` | Menu text and HUD art stay sharp while 3D keeps normal filtering. |
 | `SupportedResolutions` | 640x480 up to 4K | The game's driver keeps only about 30 modes. This list makes sure the wide ones are among them. You can edit the list on your own. |
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Menus can leave the 640x480 letterbox and draw at the live resolution, including 4:3, 5:4, 16:10, 16:9, 21:9, 32:9 and other sizes read from the game. The 3D menu view uses the existing Hor+ camera. Controls are scaled evenly and kept inside `MenuUiMaxAspect` (default 16:9). Extra width is background.
+- `MenuFovMultiplier` scales the menu camera. `1.0` keeps the stock 75 degree view after the aspect correction. `FovMultiplier` still applies to races, so existing ini files keep their race view.
+- `WidescreenMenus = 0` restores the 640x480 menus.
+- Widescreen menus no longer treat the 640x480 front-end default in the race resolution globals as the live size. Menus use the saved Options mode or the desktop, and switch again after that size is known.
+- Intro images and intro/menu movies stay 640x480 sources and scale to the screen height. Menu controls fill the height and stretch to 16:9 by default. `MenuUiStretch = screen` stretches them to the full live screen. Menu backgrounds zoom uniformly to fill the sides, cropping some of the top and bottom.
+- The boot picture `FEData\Art\loadscrn.fsh` is scaled uniformly to the screen height and centered. The 552x47 `porsche.fsh` wordmark is left as it is.
+- Every menu background keeps its FSH tile order and uses one uniform cover zoom. The stock bottom black bar stays on the menu UI and is drawn on every menu.
+- Menu backgrounds zoom with their own aspect ratio until they cover the live screen. On screens wider than 16:9 the sides fill and the top and bottom crop. The zoom is not held inside the 16:9 controls.
+- Menu background tiles are queued while the background window paints and submitted later. The cover zoom is applied when those queued tiles are submitted, so they no longer keep the 16:9 UI stretch.
+
 ## 1.4.0 (2026-11-23)
 
 - NFS5 Essentials V2 by ND4SPD Racer is included as a data overlay in the new `GameplayFixes` folder,

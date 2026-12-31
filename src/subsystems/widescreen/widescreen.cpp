@@ -117,6 +117,24 @@ namespace nfs5
 
             return false;
         }
+
+        int ChooseMenuBpp(
+            int width,
+            int height,
+            int preferred
+        )
+        {
+            if (FindThrashMode( width, height, preferred ))
+                return preferred;
+
+            if (FindThrashMode( width, height, 32 ))
+                return 32;
+
+            if (FindThrashMode( width, height, 16 ))
+                return 16;
+
+            return 0;
+        }
     }
 
     Widescreen & Widescreen::GetInstance()
@@ -173,7 +191,7 @@ namespace nfs5
 
         if (self.m_Settings.m_HorPlus && aspect > 0.0f && fov_degrees > 0.0f)
         {
-            const float tan_half = std::tan( fov_degrees * 0.5f * DEG_TO_RAD ) * self.m_Settings.m_FovMultiplier;
+            const float tan_half = std::tan( fov_degrees * 0.5f * DEG_TO_RAD ) * self.ActiveFovMultiplier();
 
             if (correction >= 1.0f)
             {
@@ -214,7 +232,7 @@ namespace nfs5
         if (self.m_LodSizePatch.IsApplied())
         {
             // Undo the size loss of the wider horizontal fov, then apply the extra distance.
-            const float fov_compensation = self.m_Settings.m_HorPlus ? std::max( correction, 1.0f ) * self.m_Settings.m_FovMultiplier : 1.0f;
+            const float fov_compensation = self.m_Settings.m_HorPlus ? std::max( correction, 1.0f ) * self.ActiveFovMultiplier() : 1.0f;
             s_LodSizeScale = 640.0f * fov_compensation * self.m_Settings.m_LodDistanceScale;
         }
 
@@ -228,6 +246,20 @@ namespace nfs5
         }
 
         return result;
+    }
+
+
+    float Widescreen::ActiveFovMultiplier() const
+    {
+        const int width = hook::Ref< int >( game::var::SCREEN_WIDTH );
+        const int height = hook::Ref< int >( game::var::SCREEN_HEIGHT );
+        const bool front_end = hook::Ref< std::uint32_t >( game::menu::FRONT_END ) != 0;
+
+        // Menu scale applies only after the front end has left the forced 640x480 mode.
+        if (m_MenuSurface && front_end && (width != 640 || height != 480))
+            return m_Settings.m_MenuFovMultiplier;
+
+        return m_Settings.m_FovMultiplier;
     }
 
 
@@ -247,7 +279,7 @@ namespace nfs5
 
         float * half_fov = reinterpret_cast<float *>(view + 0x130);
         original = *half_fov;
-        const float tan_half = std::tan( original * DEG_TO_RAD ) * correction * m_Settings.m_FovMultiplier;
+        const float tan_half = std::tan( original * DEG_TO_RAD ) * correction * ActiveFovMultiplier();
 
         // A little margin, the sky test only samples the corners and edge midpoints of a patch.
         *half_fov = std::min( std::atan( tan_half ) * RAD_TO_DEG * 1.05f, MAX_FOV_DEGREES * 0.5f );
@@ -348,6 +380,14 @@ namespace nfs5
 
         const std::uintptr_t caller = NFS5_RETURN_ADDRESS();
         const bool race_switch = caller == game::fn::SET_VIDEO_MODE_RACE_START_RETURN.Get() || caller == game::fn::SET_VIDEO_MODE_RACE_OPTIONS_RETURN.Get();
+        const bool menu_switch = caller == game::fn::SET_VIDEO_MODE_MENU_RETURN.Get()
+            || caller == game::fn::SET_VIDEO_MODE_MENU_ENTER_RETURN.Get()
+            || caller == game::fn::SET_VIDEO_MODE_MENU_LEAVE_RETURN.Get();
+
+        if (race_switch)
+        {
+            self.m_MenuSurface = false;
+        }
 
         if (race_switch)
         {
@@ -385,7 +425,169 @@ namespace nfs5
             }
         }
 
+        if (menu_switch && self.m_Settings.m_WidescreenMenus && width == 640 && height == 480)
+        {
+            int menu_width = 0;
+            int menu_height = 0;
+
+            if (self.GetMenuResolution( menu_width, menu_height ))
+            {
+                const int menu_bpp = ChooseMenuBpp( menu_width, menu_height, bpp );
+
+                if (menu_bpp != 0)
+                {
+                    LOG_INFO( "Menu video mode {}x{}x{} overridden to {}x{}x{}", width, height, bpp, menu_width, menu_height, menu_bpp );
+                    width = menu_width;
+                    height = menu_height;
+                    bpp = menu_bpp;
+                    self.m_MenuSurface = width != 640 || height != 480;
+                }
+                else
+                {
+                    LOG_WARN( "Menu video mode {}x{} is not in the driver mode list, menus stay 640x480", menu_width, menu_height );
+                    self.m_MenuSurface = false;
+                }
+            }
+        }
+        else if (menu_switch && !self.m_ApplyingMenuMode)
+        {
+            self.m_MenuSurface = false;
+        }
+
         return self.m_SetVideoModeHook->thiscall< int >( context, width, height, bpp, flags );
+    }
+
+
+    bool Widescreen::ReadAccessorResolution(
+        const void * accessor,
+        int & width,
+        int & height,
+        int & bpp
+    )
+    {
+        if (!IsResolutionAccessor( accessor ))
+            return false;
+
+        namespace fn = game::fn;
+        const auto base = reinterpret_cast<std::uintptr_t>( accessor );
+        const int index = hook::Ref< int >( base + fn::ACCESSOR_POSITION );
+        const int count = hook::Ref< int >( base + fn::ACCESSOR_COUNT );
+        const auto * widths = hook::Ref< const int * >( base + fn::RESOLUTION_WIDTHS );
+        const auto * heights = hook::Ref< const int * >( base + fn::RESOLUTION_HEIGHTS );
+        const auto * depths = hook::Ref< const int * >( base + fn::RESOLUTION_DEPTHS );
+
+        if (count <= 0 || index < 0 || index >= count || widths == nullptr || heights == nullptr || depths == nullptr)
+            return false;
+
+        width = widths[index];
+        height = heights[index];
+        bpp = depths[index];
+        return width >= 640 && height >= 480;
+    }
+
+
+    void Widescreen::RememberAccessorMode(
+        const void * accessor
+    )
+    {
+        int width = 0;
+        int height = 0;
+        int bpp = 0;
+
+        if (!ReadAccessorResolution( accessor, width, height, bpp ))
+            return;
+
+        m_ResolutionAccessor = const_cast< void * >( accessor );
+        m_SavedMenuWidth = width;
+        m_SavedMenuHeight = height;
+        m_SavedMenuBpp = bpp;
+    }
+
+
+    bool Widescreen::GetMenuResolution(
+        int & width,
+        int & height
+    ) const
+    {
+        // Same live size the races use, never a fixed 1920x1080.
+        if (GetRaceResolutionOverride( width, height ))
+            return width >= 640 && height >= 480;
+
+        int bpp = 0;
+
+        if (ReadAccessorResolution( m_ResolutionAccessor, width, height, bpp ))
+            return true;
+
+        if (m_SavedMenuWidth >= 640 && m_SavedMenuHeight >= 480)
+        {
+            width = m_SavedMenuWidth;
+            height = m_SavedMenuHeight;
+            return true;
+        }
+
+        const int race_width = hook::Ref< int >( game::var::RACE_WIDTH );
+        const int race_height = hook::Ref< int >( game::var::RACE_HEIGHT );
+
+        // 640x480 is still the front-end default when RaceResolution is 'game'.
+        // A later race size is the live Options mode once those globals have been written.
+        if (race_width >= 640 && race_height >= 480 && (race_width != 640 || race_height != 480))
+        {
+            width = race_width;
+            height = race_height;
+            return true;
+        }
+
+        return GetDesktopSize( width, height );
+    }
+
+
+    void Widescreen::ReapplyMenuVideoMode()
+    {
+        if (!m_Installed || !m_Settings.m_WidescreenMenus || !m_SetVideoModeHook || m_ApplyingMenuMode)
+            return;
+
+        int menu_width = 0;
+        int menu_height = 0;
+
+        if (!GetMenuResolution( menu_width, menu_height ))
+            return;
+
+        const int screen_width = hook::Ref< int >( game::var::SCREEN_WIDTH );
+        const int screen_height = hook::Ref< int >( game::var::SCREEN_HEIGHT );
+        const bool front_end = hook::Ref< std::uint32_t >( game::menu::FRONT_END ) != 0;
+
+        // A race already left the 640x480 front end. Do not change its mode from Options load.
+        if (!front_end && !m_MenuSurface && (screen_width != 640 || screen_height != 480))
+            return;
+
+        if (screen_width == menu_width && screen_height == menu_height)
+        {
+            m_MenuSurface = menu_width != 640 || menu_height != 480;
+            return;
+        }
+
+        const auto context = hook::Ref< void * >( game::var::RENDER_CONTEXT );
+
+        if (context == nullptr)
+            return;
+
+        const int preferred_bpp = m_SavedMenuBpp > 0 ? m_SavedMenuBpp : hook::Ref< int >( game::var::RACE_BPP );
+        const int menu_bpp = ChooseMenuBpp( menu_width, menu_height, preferred_bpp > 0 ? preferred_bpp : 16 );
+
+        if (menu_bpp == 0)
+        {
+            LOG_WARN( "Menu video mode {}x{} is not in the driver mode list, menus stay {}x{}",
+                menu_width, menu_height, screen_width, screen_height );
+            return;
+        }
+
+        LOG_INFO( "Menu video mode switched to {}x{}x{} after Options size {}x{}",
+            menu_width, menu_height, menu_bpp, menu_width, menu_height );
+
+        m_ApplyingMenuMode = true;
+        m_SetVideoModeHook->thiscall< int >( context, menu_width, menu_height, menu_bpp, 2 );
+        m_ApplyingMenuMode = false;
+        m_MenuSurface = menu_width != 640 || menu_height != 480;
     }
 
 
@@ -512,6 +714,9 @@ namespace nfs5
                 hook::Ref<const int *>( base + game::fn::RESOLUTION_DEPTHS )[index] );
         }
 
+        self.m_ResolutionAccessor = accessor;
+        self.RememberAccessorMode( accessor );
+        self.ReapplyMenuVideoMode();
         return result;
     }
 
@@ -548,6 +753,7 @@ namespace nfs5
 
         // The original wrote the position and moved the cursor past it.
         std::memcpy( *cursor - sizeof( saved ), &saved, sizeof( saved ) );
+        self.RememberAccessorMode( accessor );
         return result;
     }
 
@@ -584,7 +790,15 @@ namespace nfs5
             }
         }
 
-        return self.m_PositionLoadHook->thiscall<int>( accessor, cursor );
+        const int result = self.m_PositionLoadHook->thiscall<int>( accessor, cursor );
+
+        if (IsResolutionAccessor( accessor ))
+        {
+            self.RememberAccessorMode( accessor );
+            self.ReapplyMenuVideoMode();
+        }
+
+        return result;
     }
 
 
@@ -682,7 +896,8 @@ namespace nfs5
             ok &= m_ModeFilterHook != nullptr;
         }
 
-        if (settings.m_RaceWidth != 0 || settings.m_RaceColorDepth != 0)
+        // Menus need the mode hook even when races keep the Options resolution.
+        if (settings.m_WidescreenMenus || settings.m_RaceWidth != 0 || settings.m_RaceColorDepth != 0)
         {
             m_SetVideoModeHook = hook::CreateInline( "SetVideoMode", fn::SET_VIDEO_MODE.m_Address, fn::SET_VIDEO_MODE.m_Signature,
                 reinterpret_cast<void *>(&SetVideoModeHook) );
@@ -708,6 +923,12 @@ namespace nfs5
         m_ResolutionCountPatch.Restore();
         m_FlareScalePatch.Restore();
         m_LodSizePatch.Restore();
+        m_ResolutionAccessor = nullptr;
+        m_SavedMenuWidth = 0;
+        m_SavedMenuHeight = 0;
+        m_SavedMenuBpp = 0;
+        m_MenuSurface = false;
+        m_ApplyingMenuMode = false;
         m_Installed = false;
     }
 }

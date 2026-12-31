@@ -167,6 +167,12 @@ namespace nfs5::game
         inline constexpr GameAddr SET_VIDEO_MODE_RACE_START_RETURN = 0x004B6CBE;
         inline constexpr GameAddr SET_VIDEO_MODE_RACE_OPTIONS_RETURN = 0x00415633;
 
+        // Front end mode switches that pass 640x480. Return addresses of the calls in
+        // 'sub_4D3420', 'sub_4DD600' and the second switch in 'sub_4DD600'.
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_RETURN = 0x004D3445;
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_ENTER_RETURN = 0x004DD624;
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_LEAVE_RETURN = 0x004DD724;
+
         // EA file layer open.
         inline constexpr Site FILE_LAYER_OPEN =
         {
@@ -283,6 +289,9 @@ namespace nfs5::game
         inline constexpr GameAddr TIMER_FRAME_EVENT = 0x0069E5DC;
 
         // THRASH driver function pointer table filled by 'THRASH_opendll'.
+        // Slots run from 'THRASH_TABLE' through 'THRASH_TABLE_END', inclusive.
+        inline constexpr GameAddr THRASH_TABLE = 0x006BD910;
+        inline constexpr GameAddr THRASH_TABLE_END = 0x006BD9B8;
         inline constexpr GameAddr THRASH_ABOUT = 0x006BD934;
         inline constexpr GameAddr THRASH_PAGEFLIP = 0x006BD948;
 
@@ -780,8 +789,100 @@ namespace nfs5::game
         inline constexpr GameAddr MOUSE_X = 0x0069E07C;
         inline constexpr GameAddr MOUSE_Y = 0x0069E080;
 
-        // Non zero while the front end runs.
+        // Input poll that refreshes the mouse position, cdecl, one selector argument.
+        inline constexpr Site MOUSE_POLL =
+        {
+            0x005372A0, "8B 44 24 04 83 EC 10"
+        };
+
+        // Non zero while the front end runs. The value is the front-end object.
         inline constexpr GameAddr FRONT_END = 0x0065B928;
+
+        // Background window of the front-end object, painted before the screen and the bottom bar.
+        inline constexpr std::size_t FRONT_END_BACKGROUND = 0xE4;
+
+        // Parent control. 'Window::addChild' stores the parent at this offset.
+        inline constexpr std::size_t CONTROL_PARENT = 0xD0;
+
+        // Vtable byte offset of the paint method, 'call [vtable+3Ch]'.
+        inline constexpr std::size_t WINDOW_DRAW_SLOT = 0x3C;
+
+        // Front-end paint, thiscall, no stack arguments. Installs the background draw hook before the window paints.
+        inline constexpr Site FRONT_END_PAINT =
+        {
+            0x004D2F30, "83 EC 0C 53 56 57 8B F1"
+        };
+
+        // Boot loadscrn tiles. cdecl, shape, x, y, width, height. The game scaler writes the destination rect.
+        inline constexpr Site BOOT_TILE_BLIT =
+        {
+            0x00563440, "81 EC 18 04 00 00 53 8B 9C 24 2C 04 00 00 55 56 57 8B BC 24 2C 04 00 00 33 C0"
+        };
+
+        // 'call [edx+3Ch]' that paints the background window.
+        inline constexpr Site BACKGROUND_PAINT =
+        {
+            0x004D30E0, "8B 11 8D 44 24 10 50 FF 52 3C"
+        };
+
+        // First instruction after that paint, 'mov ecx, [esi+0DCh]'.
+        inline constexpr Site BACKGROUND_PAINT_END =
+        {
+            0x004D30EA, "8B 8E DC 00 00 00"
+        };
+
+        // Window::draw, thiscall, one stack argument. USA 3.5 uses 'lea eax, [esp+0]'.
+        inline constexpr Site WINDOW_DRAW =
+        {
+            0x00528760, "83 EC 08 8D 44 24 00 56 57 8B F9 50"
+        };
+
+        inline constexpr std::string_view WINDOW_DRAW_LEA =
+            "83 EC 08 8D 04 24 56 57 8B F9 50";
+
+        inline constexpr std::string_view WINDOW_DRAW_MOV =
+            "83 EC 08 8B C4 56 57 8B F9 50";
+
+        // Menu shape queue. The tree pointer is at 'SHAPE_QUEUE'. Nodes store the insert serial at +0x14.
+        inline constexpr GameAddr SHAPE_QUEUE = 0x0065B958;
+
+        // Allocates a queue node and copies the insert record. thiscall, one stack argument, returns the node.
+        inline constexpr Site SHAPE_NODE_ALLOC =
+        {
+            0x004DAD30, "A1 E8 4F 5E 00 53 56 57 8B 48 28"
+        };
+
+        // Flushes the shape queue. cdecl, no arguments. Serials restart at 0 when it begins.
+        inline constexpr Site SHAPE_FLUSH =
+        {
+            0x004DA5F0, "51 57 8B 3D 58 B9 65 00 C7 05 70 B9 65 00 00 00 00 00"
+        };
+
+        // Per-shape submit helpers called from the flush. thiscall.
+        inline constexpr Site SHAPE_SUBMIT_DEPTH =
+        {
+            0x00536D10, "8B 44 24 04 89 41 24 C2 04 00"
+        };
+
+        inline constexpr Site SHAPE_SUBMIT_STATE =
+        {
+            0x00536CC0, "8B 44 24 04 8B 49 04 50 6A 0C"
+        };
+
+        inline constexpr Site SHAPE_SUBMIT_DRAW =
+        {
+            0x005369A0, "83 EC 10 8B 44 24 14 8B 54 24 18"
+        };
+
+        // Quad batch draw used by the flush. thiscall, three stack arguments.
+        inline constexpr Site SHAPE_BATCH_DRAW =
+        {
+            0x0053F1B0, "8B 54 24 0C 53 56 57 33 FF 8B F1"
+        };
+
+        // Software blit clip, right and bottom, in pixels.
+        inline constexpr GameAddr BLIT_CLIP_RIGHT = 0x005DE63C;
+        inline constexpr GameAddr BLIT_CLIP_BOTTOM = 0x005DE640;
 
         // Control rectangle [l, t, r, b] into '*out', thiscall.
         inline constexpr GameAddr CONTROL_RECT = 0x004C8670;

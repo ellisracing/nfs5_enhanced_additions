@@ -2,8 +2,9 @@
 
 // Widescreen front end.
 // Menus are authored at 640x480. Once the front end runs at the live resolution the
-// 3D room uses the existing Hor+ camera, and the 2D controls are scaled uniformly
-// into a centered band no wider than 'MenuUiMaxAspect'. Extra width is background.
+// 3D room uses the existing Hor+ camera. Controls fill the height and stretch to
+// 'MenuUiMaxAspect', or to the full screen when 'MenuUiStretch = screen'. Background
+// art is zoomed uniformly to cover the sides.
 
 #include <memory>
 
@@ -19,9 +20,13 @@ namespace nfs5
         bool m_Active = false;
         int m_ScreenWidth = 0;
         int m_ScreenHeight = 0;
-        float m_Scale = 1.0f;
+        float m_ScaleX = 1.0f;
+        float m_ScaleY = 1.0f;
         float m_OriginX = 0.0f;
         float m_OriginY = 0.0f;
+        float m_BackScale = 1.0f;
+        float m_BackOriginX = 0.0f;
+        float m_BackOriginY = 0.0f;
     };
 
     class MenuWidescreen
@@ -30,6 +35,7 @@ namespace nfs5
 
         WidescreenSettings m_Settings;
         std::unique_ptr<safetyhook::InlineHook> m_MouseHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeHook;
         bool m_Installed = false;
         bool m_DrawHooks = false;
 
@@ -56,6 +62,12 @@ namespace nfs5
 
         static int __cdecl MousePollHook(
             int selector
+        );
+
+        static void __cdecl ShapeBlitHook(
+            const std::uint8_t * shape,
+            std::int32_t x,
+            std::int32_t y
         );
 
         static void __stdcall DrawQuadHook(

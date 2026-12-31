@@ -71,8 +71,10 @@ namespace nfs5
         // Menu camera scale, used only after the front end leaves 640x480. 1.0 keeps 75 degrees after Hor+.
         float m_MenuFovMultiplier = 1.0f;
         bool m_WidescreenMenus = true;
-        // Widest menu UI band, as a width/height ratio. Default 16/9. Extra screen is background.
+        // UI stretch target, as a width/height ratio. Default 16/9. Every control stays visible.
         float m_MenuUiMaxAspect = 16.0f / 9.0f;
+        // 'true' stretches the menu UI to the full live screen, including ultrawide.
+        bool m_MenuUiStretchScreen = false;
         bool m_FixSpriteAspect = true;
         bool m_UnlockResolutions = true;
 

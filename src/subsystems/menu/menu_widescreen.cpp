@@ -17,7 +17,6 @@ namespace nfs5
     {
         constexpr float DESIGN_WIDTH = 640.0f;
         constexpr float DESIGN_HEIGHT = 480.0f;
-        constexpr float BASE_ASPECT = 4.0f / 3.0f;
         constexpr float DESIGN_MARGIN = 80.0f;
 
         using DrawQuadFn = void( __stdcall * )(const void *, const void *, const void *, const void *);
@@ -76,19 +75,38 @@ namespace nfs5
                 && y >= -DESIGN_MARGIN && y <= DESIGN_HEIGHT + DESIGN_MARGIN;
         }
 
-        void MapPoint(
-            const MenuUiLayout & layout,
+        void ReadPoint(
+            const std::uint8_t * vertex,
             float & x,
             float & y
         )
         {
-            x = layout.m_OriginX + x * layout.m_Scale;
-            y = layout.m_OriginY + y * layout.m_Scale;
+            std::memcpy( &x, vertex, sizeof( x ) );
+            std::memcpy( &y, vertex + 4, sizeof( y ) );
+        }
+
+        void MapPoint(
+            const MenuUiLayout & layout,
+            float & x,
+            float & y,
+            bool background
+        )
+        {
+            if (background)
+            {
+                x = layout.m_BackOriginX + x * layout.m_BackScale;
+                y = layout.m_BackOriginY + y * layout.m_BackScale;
+                return;
+            }
+
+            x = layout.m_OriginX + x * layout.m_ScaleX;
+            y = layout.m_OriginY + y * layout.m_ScaleY;
         }
 
         void MapVertex(
             std::uint8_t * vertex,
-            const MenuUiLayout & layout
+            const MenuUiLayout & layout,
+            bool background
         )
         {
             if (!MenuVertex( vertex ))
@@ -96,11 +114,36 @@ namespace nfs5
 
             float x = 0.0f;
             float y = 0.0f;
-            std::memcpy( &x, vertex, sizeof( x ) );
-            std::memcpy( &y, vertex + 4, sizeof( y ) );
-            MapPoint( layout, x, y );
+            ReadPoint( vertex, x, y );
+            MapPoint( layout, x, y, background );
             std::memcpy( vertex, &x, sizeof( x ) );
             std::memcpy( vertex + 4, &y, sizeof( y ) );
+        }
+
+        // Tall backdrop pieces, including the mirrored halves, cover the live sides.
+        // Smaller widgets stay on the stretched UI canvas.
+        bool PrimitiveIsBackground(
+            const std::uint8_t * const * corners,
+            int count
+        )
+        {
+            float min_x = DESIGN_WIDTH;
+            float min_y = DESIGN_HEIGHT;
+            float max_x = 0.0f;
+            float max_y = 0.0f;
+
+            for (int i = 0; i < count; ++i)
+            {
+                float x = 0.0f;
+                float y = 0.0f;
+                ReadPoint( corners[i], x, y );
+                min_x = std::min( min_x, x );
+                min_y = std::min( min_y, y );
+                max_x = std::max( max_x, x );
+                max_y = std::max( max_y, y );
+            }
+
+            return (max_x - min_x) >= DESIGN_WIDTH * 0.45f && (max_y - min_y) >= DESIGN_HEIGHT * 0.85f;
         }
 
         bool PrimitiveIsMenu(
@@ -191,30 +234,27 @@ namespace nfs5
         if (width < 640 || height < 480 || (width == 640 && height == 480))
             return layout;
 
-        const float aspect = static_cast<float>( width ) / static_cast<float>( height );
-        float scale = aspect >= BASE_ASPECT
-            ? static_cast<float>( height ) / DESIGN_HEIGHT
-            : static_cast<float>( width ) / DESIGN_WIDTH;
+        // Fill the height so every control stays visible, then stretch horizontally to
+        // 16:9 or to the live screen. A 4:3 display still uses the full width.
+        const float ui_height = static_cast<float>( height );
+        float ui_width = static_cast<float>( width );
 
-        // Keep the vertical field on wide screens and the horizontal field on tall ones,
-        // then shrink uniformly if that canvas would pass the configured UI width.
-        float ui_width = DESIGN_WIDTH * scale;
-        const float max_width = std::min( static_cast<float>( width ), static_cast<float>( height ) * m_Settings.m_MenuUiMaxAspect );
-
-        if (ui_width > max_width && max_width > 0.0f)
+        if (!m_Settings.m_MenuUiStretchScreen)
         {
-            scale = max_width / DESIGN_WIDTH;
-            ui_width = max_width;
+            const float aspect_width = static_cast<float>( height ) * m_Settings.m_MenuUiMaxAspect;
+            ui_width = std::min( static_cast<float>( width ), aspect_width );
         }
-
-        const float ui_height = DESIGN_HEIGHT * scale;
 
         layout.m_Active = true;
         layout.m_ScreenWidth = width;
         layout.m_ScreenHeight = height;
-        layout.m_Scale = scale;
+        layout.m_ScaleX = ui_width / DESIGN_WIDTH;
+        layout.m_ScaleY = ui_height / DESIGN_HEIGHT;
         layout.m_OriginX = (static_cast<float>( width ) - ui_width) * 0.5f;
-        layout.m_OriginY = (static_cast<float>( height ) - ui_height) * 0.5f;
+        layout.m_OriginY = 0.0f;
+        layout.m_BackScale = std::max( static_cast<float>( width ) / DESIGN_WIDTH, static_cast<float>( height ) / DESIGN_HEIGHT );
+        layout.m_BackOriginX = (static_cast<float>( width ) - DESIGN_WIDTH * layout.m_BackScale) * 0.5f;
+        layout.m_BackOriginY = (static_cast<float>( height ) - DESIGN_HEIGHT * layout.m_BackScale) * 0.5f;
         return layout;
     }
 
@@ -226,7 +266,7 @@ namespace nfs5
         const int result = self.m_MouseHook->ccall<int>( selector );
         const MenuUiLayout layout = self.CurrentLayout();
 
-        if (!layout.m_Active || layout.m_Scale <= 0.0f)
+        if (!layout.m_Active || layout.m_ScaleX <= 0.0f || layout.m_ScaleY <= 0.0f)
             return result;
 
         auto & mouse_x = hook::Ref<int>( game::menu::MOUSE_X );
@@ -234,9 +274,220 @@ namespace nfs5
 
         // The poll writes display pixels. Controls stay in the 640x480 canvas, so the
         // pointer is mapped back into that canvas for hit tests and cursor drawing.
-        mouse_x = static_cast<int>( std::lround( (static_cast<float>( mouse_x ) - layout.m_OriginX) / layout.m_Scale ) );
-        mouse_y = static_cast<int>( std::lround( (static_cast<float>( mouse_y ) - layout.m_OriginY) / layout.m_Scale ) );
+        mouse_x = static_cast<int>( std::lround( (static_cast<float>( mouse_x ) - layout.m_OriginX) / layout.m_ScaleX ) );
+        mouse_y = static_cast<int>( std::lround( (static_cast<float>( mouse_y ) - layout.m_OriginY) / layout.m_ScaleY ) );
         return result;
+    }
+
+    namespace
+    {
+        constexpr std::size_t SHAPE_HEADER_SIZE = 16;
+
+        struct ShapeField
+        {
+            std::uint32_t m_Shift;
+            std::uint32_t m_Bits;
+        };
+
+        struct ShapeLayout
+        {
+            std::uint8_t m_Type;
+            std::int32_t m_Bytes;
+            ShapeField m_Fields[4];
+            std::int32_t m_FieldCount;
+        };
+
+        constexpr ShapeLayout SHAPE_LAYOUTS[] =
+        {
+            { 0x78, 2, { { 11, 5 }, { 5, 6 }, { 0, 5 }, { 0, 0 } }, 3 },
+            { 0x7E, 2, { { 15, 1 }, { 10, 5 }, { 5, 5 }, { 0, 5 } }, 4 },
+            { 0x6D, 2, { { 12, 4 }, { 8, 4 }, { 4, 4 }, { 0, 4 } }, 4 },
+            { 0x7D, 4, { { 24, 8 }, { 16, 8 }, { 8, 8 }, { 0, 8 } }, 4 },
+        };
+
+        const ShapeLayout * FindShapeLayout(
+            std::uint8_t type
+        )
+        {
+            for (const ShapeLayout & layout : SHAPE_LAYOUTS)
+            {
+                if (layout.m_Type == type)
+                    return &layout;
+            }
+
+            return nullptr;
+        }
+
+        std::uint32_t LoadShapePixel(
+            const std::uint8_t * pixel,
+            std::int32_t bytes
+        )
+        {
+            if (bytes == 2)
+            {
+                std::uint16_t value = 0;
+                std::memcpy( &value, pixel, sizeof( value ) );
+                return value;
+            }
+
+            std::uint32_t value = 0;
+            std::memcpy( &value, pixel, sizeof( value ) );
+            return value;
+        }
+
+        void StoreShapePixel(
+            std::uint8_t * pixel,
+            std::int32_t bytes,
+            std::uint32_t value
+        )
+        {
+            if (bytes == 2)
+            {
+                const auto narrow = static_cast<std::uint16_t>( value );
+                std::memcpy( pixel, &narrow, sizeof( narrow ) );
+                return;
+            }
+
+            std::memcpy( pixel, &value, sizeof( value ) );
+        }
+
+        std::uint32_t LerpShapePixel(
+            const ShapeLayout & layout,
+            std::uint32_t a,
+            std::uint32_t b,
+            std::uint32_t weight
+        )
+        {
+            if (weight == 0 || a == b)
+                return a;
+
+            if (weight >= 256)
+                return b;
+
+            std::uint32_t result = 0;
+
+            for (std::int32_t i = 0; i < layout.m_FieldCount; ++i)
+            {
+                const ShapeField & field = layout.m_Fields[i];
+                const std::uint32_t mask = (1u << field.m_Bits) - 1u;
+                const std::uint32_t channel_a = (a >> field.m_Shift) & mask;
+                const std::uint32_t channel_b = (b >> field.m_Shift) & mask;
+                const std::uint32_t channel = (channel_a * (256u - weight) + channel_b * weight + 128u) >> 8;
+                result |= (channel & mask) << field.m_Shift;
+            }
+
+            return result;
+        }
+
+        std::vector<std::uint8_t> s_IntroShape;
+        const std::uint8_t * s_IntroSource = nullptr;
+        int s_IntroWidth = 0;
+        int s_IntroHeight = 0;
+
+        const std::uint8_t * ScaleIntroShape(
+            const std::uint8_t * shape,
+            int target_width,
+            int target_height
+        )
+        {
+            const std::uint8_t type = shape[0];
+            const ShapeLayout * layout = FindShapeLayout( type );
+
+            if (layout == nullptr)
+                return nullptr;
+
+            const auto * bits_table = hook::Ptr<const std::uint8_t>( game::hud::SHAPE_BITS_TABLE );
+            const std::int32_t bits = bits_table[type & 0x7F];
+            const std::int32_t bytes = (bits == 15 ? 16 : bits) / 8;
+
+            if (bytes != layout->m_Bytes)
+                return nullptr;
+
+            const int source_width = *reinterpret_cast<const std::int16_t *>( shape + 4 );
+            const int source_height = *reinterpret_cast<const std::int16_t *>( shape + 6 );
+
+            if (source_width < 600 || source_height < 450 || target_width <= source_width || target_height <= source_height)
+                return nullptr;
+
+            if (s_IntroSource == shape && s_IntroWidth == target_width && s_IntroHeight == target_height && !s_IntroShape.empty())
+                return s_IntroShape.data();
+
+            s_IntroShape.assign( SHAPE_HEADER_SIZE + static_cast<std::size_t>( target_width ) * static_cast<std::size_t>( target_height ) * static_cast<std::size_t>( bytes ), 0 );
+            std::memcpy( s_IntroShape.data(), shape, SHAPE_HEADER_SIZE );
+            *reinterpret_cast<std::int16_t *>( s_IntroShape.data() + 4 ) = static_cast<std::int16_t>( target_width );
+            *reinterpret_cast<std::int16_t *>( s_IntroShape.data() + 6 ) = static_cast<std::int16_t>( target_height );
+
+            const std::uint8_t * source = shape + SHAPE_HEADER_SIZE;
+            std::uint8_t * dest = s_IntroShape.data() + SHAPE_HEADER_SIZE;
+
+            for (int y = 0; y < target_height; ++y)
+            {
+                const float source_y = (static_cast<float>( y ) + 0.5f) * static_cast<float>( source_height ) / static_cast<float>( target_height ) - 0.5f;
+                const int y0 = std::clamp( static_cast<int>( std::floor( source_y ) ), 0, source_height - 1 );
+                const int y1 = std::min( y0 + 1, source_height - 1 );
+                const auto weight_y = static_cast<std::uint32_t>( std::lround( std::clamp( source_y - static_cast<float>( y0 ), 0.0f, 1.0f ) * 256.0f ) );
+
+                for (int x = 0; x < target_width; ++x)
+                {
+                    const float source_x = (static_cast<float>( x ) + 0.5f) * static_cast<float>( source_width ) / static_cast<float>( target_width ) - 0.5f;
+                    const int x0 = std::clamp( static_cast<int>( std::floor( source_x ) ), 0, source_width - 1 );
+                    const int x1 = std::min( x0 + 1, source_width - 1 );
+                    const auto weight_x = static_cast<std::uint32_t>( std::lround( std::clamp( source_x - static_cast<float>( x0 ), 0.0f, 1.0f ) * 256.0f ) );
+                    const std::uint32_t p00 = LoadShapePixel( source + (y0 * source_width + x0) * bytes, bytes );
+                    const std::uint32_t p10 = LoadShapePixel( source + (y0 * source_width + x1) * bytes, bytes );
+                    const std::uint32_t p01 = LoadShapePixel( source + (y1 * source_width + x0) * bytes, bytes );
+                    const std::uint32_t p11 = LoadShapePixel( source + (y1 * source_width + x1) * bytes, bytes );
+                    const std::uint32_t top = LerpShapePixel( *layout, p00, p10, weight_x );
+                    const std::uint32_t bottom = LerpShapePixel( *layout, p01, p11, weight_x );
+                    StoreShapePixel( dest + (y * target_width + x) * bytes, bytes, LerpShapePixel( *layout, top, bottom, weight_y ) );
+                }
+            }
+
+            s_IntroSource = shape;
+            s_IntroWidth = target_width;
+            s_IntroHeight = target_height;
+            return s_IntroShape.data();
+        }
+    }
+
+    void __cdecl MenuWidescreen::ShapeBlitHook(
+        const std::uint8_t * shape,
+        std::int32_t x,
+        std::int32_t y
+    )
+    {
+        MenuWidescreen & self = GetInstance();
+
+        if (shape == nullptr || !self.m_Settings.m_WidescreenMenus)
+        {
+            self.m_ShapeHook->ccall< void >( shape, x, y );
+            return;
+        }
+
+        const int screen_width = hook::Ref< int >( game::var::SCREEN_WIDTH );
+        const int screen_height = hook::Ref< int >( game::var::SCREEN_HEIGHT );
+        const int source_width = *reinterpret_cast<const std::int16_t *>( shape + 4 );
+        const int source_height = *reinterpret_cast<const std::int16_t *>( shape + 6 );
+
+        if (screen_width <= 640 || screen_height <= 480 || source_width < 600 || source_height < 450)
+        {
+            self.m_ShapeHook->ccall< void >( shape, x, y );
+            return;
+        }
+
+        // Keep the 640x480 source and scale it uniformly to the live screen height.
+        const float scale = static_cast<float>( screen_height ) / static_cast<float>( source_height );
+        const int target_width = std::max( 1, static_cast<int>( std::lround( static_cast<float>( source_width ) * scale ) ) );
+        const int target_height = screen_height;
+        const std::uint8_t * scaled = ScaleIntroShape( shape, target_width, target_height );
+
+        if (scaled == nullptr)
+        {
+            self.m_ShapeHook->ccall< void >( shape, x, y );
+            return;
+        }
+
+        self.m_ShapeHook->ccall< void >( scaled, (screen_width - target_width) / 2, (screen_height - target_height) / 2 );
     }
 
     void __stdcall MenuWidescreen::DrawQuadHook(
@@ -262,13 +513,14 @@ namespace nfs5
             return;
         }
 
+        const bool background = PrimitiveIsBackground( corners, 4 );
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped[4][64];
 
         for (int i = 0; i < 4; ++i)
         {
             std::memcpy( mapped[i], corners[i], stride );
-            MapVertex( mapped[i], layout );
+            MapVertex( mapped[i], layout, background );
         }
 
         original( mapped[0], mapped[1], mapped[2], mapped[3] );
@@ -291,13 +543,15 @@ namespace nfs5
             return;
         }
 
+        const std::uint8_t * corners[2] = { a, b };
+        const bool background = PrimitiveIsBackground( corners, 2 );
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped_a[64];
         std::uint8_t mapped_b[64];
         std::memcpy( mapped_a, a, stride );
         std::memcpy( mapped_b, b, stride );
-        MapVertex( mapped_a, layout );
-        MapVertex( mapped_b, layout );
+        MapVertex( mapped_a, layout, background );
+        MapVertex( mapped_b, layout, background );
         original( mapped_a, mapped_b );
     }
 
@@ -322,13 +576,14 @@ namespace nfs5
             return;
         }
 
+        const bool background = PrimitiveIsBackground( corners, 3 );
         const std::uint32_t stride = VertexStride();
         std::uint8_t mapped[3][64];
 
         for (int i = 0; i < 3; ++i)
         {
             std::memcpy( mapped[i], corners[i], stride );
-            MapVertex( mapped[i], layout );
+            MapVertex( mapped[i], layout, background );
         }
 
         original( mapped[0], mapped[1], mapped[2] );
@@ -356,8 +611,8 @@ namespace nfs5
         std::uint8_t mapped_b[64];
         std::memcpy( mapped_a, pa, stride );
         std::memcpy( mapped_b, pb, stride );
-        MapVertex( mapped_a, layout );
-        MapVertex( mapped_b, layout );
+        MapVertex( mapped_a, layout, false );
+        MapVertex( mapped_b, layout, false );
         original( mapped_a, mapped_b );
     }
 
@@ -402,20 +657,41 @@ namespace nfs5
 
             bool any = false;
             bool all = true;
+            float min_x = DESIGN_WIDTH;
+            float min_y = DESIGN_HEIGHT;
+            float max_x = 0.0f;
+            float max_y = 0.0f;
+
+            for (int i = 0; i <= highest; ++i)
+            {
+                const std::uint8_t * vertex = mapped.data() + static_cast<std::size_t>( i ) * stride;
+
+                if (!MenuVertex( vertex ))
+                {
+                    all = false;
+                    continue;
+                }
+
+                float x = 0.0f;
+                float y = 0.0f;
+                ReadPoint( vertex, x, y );
+                min_x = std::min( min_x, x );
+                min_y = std::min( min_y, y );
+                max_x = std::max( max_x, x );
+                max_y = std::max( max_y, y );
+                any = true;
+            }
+
+            const bool background = any && all
+                && (max_x - min_x) >= DESIGN_WIDTH * 0.45f
+                && (max_y - min_y) >= DESIGN_HEIGHT * 0.85f;
 
             for (int i = 0; i <= highest; ++i)
             {
                 std::uint8_t * vertex = mapped.data() + static_cast<std::size_t>( i ) * stride;
 
                 if (MenuVertex( vertex ))
-                {
-                    MapVertex( vertex, layout );
-                    any = true;
-                }
-                else
-                {
-                    all = false;
-                }
+                    MapVertex( vertex, layout, background );
             }
 
             // A mixed mesh is left alone so a 3D room batch is not pulled into the UI band.
@@ -504,7 +780,7 @@ namespace nfs5
                 return;
             }
 
-            MapVertex( vertex, layout );
+            MapVertex( vertex, layout, false );
         }
 
         original( count, mapped.data() );
@@ -540,7 +816,7 @@ namespace nfs5
                 return;
             }
 
-            MapVertex( vertex, layout );
+            MapVertex( vertex, layout, false );
         }
 
         original( count, mapped.data() );
@@ -567,8 +843,10 @@ namespace nfs5
             float top = static_cast<float>( y0 );
             float right = static_cast<float>( x1 );
             float bottom = static_cast<float>( y1 );
-            MapPoint( layout, left, top );
-            MapPoint( layout, right, bottom );
+            const bool background = (x1 - x0) >= static_cast<int>( DESIGN_WIDTH * 0.45f )
+                && (y1 - y0) >= static_cast<int>( DESIGN_HEIGHT * 0.85f );
+            MapPoint( layout, left, top, background );
+            MapPoint( layout, right, bottom, background );
             return original( static_cast<int>( std::lround( left ) ), static_cast<int>( std::lround( top ) ),
                 static_cast<int>( std::lround( right ) ), static_cast<int>( std::lround( bottom ) ) );
         }
@@ -680,6 +958,12 @@ namespace nfs5
             return false;
         }
 
+        m_ShapeHook = hook::CreateInline( "IntroShapeBlit", game::hud::SHAPE_BLIT.m_Address, game::hud::SHAPE_BLIT.m_Signature,
+            reinterpret_cast<void *>( &ShapeBlitHook ) );
+
+        if (!m_ShapeHook)
+            LOG_ERROR( "Shape blit does not match, intro images stay 640x480" );
+
         game::ThrashDriver::GetInstance().AddLoadListener( [this] ( HMODULE module )
         {
             OnDriverLoaded( module );
@@ -689,14 +973,15 @@ namespace nfs5
             OnDriverLoaded( loaded );
 
         m_Installed = true;
-        LOG_INFO( "Widescreen menus installed, UI max aspect {:.4f}, menu FOV multiplier {:.3f}",
-            settings.m_MenuUiMaxAspect, settings.m_MenuFovMultiplier );
+        LOG_INFO( "Widescreen menus installed, UI max aspect {:.4f}, UI stretch {}, menu FOV multiplier {:.3f}",
+            settings.m_MenuUiMaxAspect, settings.m_MenuUiStretchScreen ? "screen" : "16:9", settings.m_MenuFovMultiplier );
         return true;
     }
 
     void MenuWidescreen::Uninstall()
     {
         RestoreDrawHooks();
+        m_ShapeHook.reset();
         m_MouseHook.reset();
         m_Installed = false;
     }

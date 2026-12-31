@@ -225,6 +225,8 @@ namespace nfs5
         s.m_Widescreen.m_MenuFovMultiplier = std::clamp( ReadFloat( L"Widescreen", L"MenuFovMultiplier", 1.0f ), 0.5f, 2.0f );
         s.m_Widescreen.m_WidescreenMenus = ReadBool( L"Widescreen", L"WidescreenMenus", true );
         s.m_Widescreen.m_MenuUiMaxAspect = ReadMenuUiMaxAspect( m_Path );
+        const std::wstring menu_ui_stretch = ReadString( L"Widescreen", L"MenuUiStretch", L"16:9" );
+        s.m_Widescreen.m_MenuUiStretchScreen = menu_ui_stretch == L"screen" || menu_ui_stretch == L"full" || menu_ui_stretch == L"ultrawide";
         s.m_Widescreen.m_FixSpriteAspect = ReadBool( L"Widescreen", L"FixSpriteAspect", true );
         s.m_Widescreen.m_UnlockResolutions = ReadBool( L"Widescreen", L"UnlockResolutions", true );
 
@@ -347,9 +349,10 @@ namespace nfs5
             static_cast<int>(s.m_Affinity.m_Mode), s.m_Affinity.m_GameCore, s.m_Affinity.m_PreferPerformanceCores );
         LOG_INFO( "  Timing QpcTimer={} HighResolutionWaitableTimer={} MaxCatchUpTicks={}",
             s.m_Timing.m_QpcTimer, s.m_Timing.m_HighResolutionWaitableTimer, s.m_Timing.m_MaxCatchUpTicks );
-        LOG_INFO( "  Widescreen Enabled={} HorPlus={} FovMultiplier={:.3f} MenuFovMultiplier={:.3f} WidescreenMenus={} MenuUiMaxAspect={:.4f} FixSpriteAspect={} UnlockResolutions={} RaceResolution={}x{} RaceColorDepth={}",
+        LOG_INFO( "  Widescreen Enabled={} HorPlus={} FovMultiplier={:.3f} MenuFovMultiplier={:.3f} WidescreenMenus={} MenuUiMaxAspect={:.4f} MenuUiStretch={} FixSpriteAspect={} UnlockResolutions={} RaceResolution={}x{} RaceColorDepth={}",
             s.m_Widescreen.m_Enabled, s.m_Widescreen.m_HorPlus, s.m_Widescreen.m_FovMultiplier,
             s.m_Widescreen.m_MenuFovMultiplier, s.m_Widescreen.m_WidescreenMenus, s.m_Widescreen.m_MenuUiMaxAspect,
+            s.m_Widescreen.m_MenuUiStretchScreen ? "screen" : "16:9",
             s.m_Widescreen.m_FixSpriteAspect, s.m_Widescreen.m_UnlockResolutions,
             s.m_Widescreen.m_RaceWidth, s.m_Widescreen.m_RaceHeight, s.m_Widescreen.m_RaceColorDepth );
         LOG_INFO( "  Framerate Enabled={} FpsLimit={} FrontendFpsLimit={} Interpolation={} InterpolateCamera={} SnapDistance={:.1f}",

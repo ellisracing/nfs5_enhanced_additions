@@ -289,6 +289,9 @@ namespace nfs5::game
         inline constexpr GameAddr TIMER_FRAME_EVENT = 0x0069E5DC;
 
         // THRASH driver function pointer table filled by 'THRASH_opendll'.
+        // Slots run from 'THRASH_TABLE' through 'THRASH_TABLE_END', inclusive.
+        inline constexpr GameAddr THRASH_TABLE = 0x006BD910;
+        inline constexpr GameAddr THRASH_TABLE_END = 0x006BD9B8;
         inline constexpr GameAddr THRASH_ABOUT = 0x006BD934;
         inline constexpr GameAddr THRASH_PAGEFLIP = 0x006BD948;
 

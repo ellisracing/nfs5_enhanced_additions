@@ -130,6 +130,7 @@ namespace nfs5
         }
 
         // The game keeps the driver entry points in a table filled by 'THRASH_opendll'.
+        // 'drawspritemesh' is at 0x006BD910 and 'drawtri' is at 0x006BD928, before the later slots.
         void * * FindSlot(
             void * target
         )
@@ -137,9 +138,12 @@ namespace nfs5
             if (target == nullptr)
                 return nullptr;
 
-            auto * table = reinterpret_cast<void * *>( game::GameAddr{ 0x006BD930 }.Get() );
+            const auto start = game::var::THRASH_TABLE.Get();
+            const auto end = game::var::THRASH_TABLE_END.Get();
+            auto * table = reinterpret_cast<void * *>( start );
+            const int count = static_cast<int>( (end - start) / sizeof( void * ) ) + 1;
 
-            for (int i = 0; i < 48; ++i)
+            for (int i = 0; i < count; ++i)
             {
                 if (table[i] == target)
                     return &table[i];
@@ -588,6 +592,22 @@ namespace nfs5
             return ReplaceSlot( original, hook, saved );
         };
 
+        // This EXE has no '_THRASH_drawtristrip@8' or '_THRASH_drawtrifan@8'. Look up only
+        // the decorated name so a missing export is not replaced by the '@12' entry.
+        const auto bind_optional = [&] ( const char * decorated, void * hook, void *& saved )
+        {
+            void * original = reinterpret_cast<void *>( ::GetProcAddress( module, decorated ) );
+
+            if (original == nullptr)
+            {
+                LOG_INFO( "Optional THRASH export {} is not present", decorated );
+                return;
+            }
+
+            if (!ReplaceSlot( original, hook, saved ))
+                LOG_INFO( "Optional THRASH export {} is not in the driver table", decorated );
+        };
+
         bool ok = true;
         ok &= bind( "_THRASH_drawquad@16", "THRASH_drawquad", reinterpret_cast<void *>( &DrawQuadHook ), m_DrawQuad );
         ok &= bind( "_THRASH_drawsprite@8", "THRASH_drawsprite", reinterpret_cast<void *>( &DrawSpriteHook ), m_DrawSprite );
@@ -596,9 +616,9 @@ namespace nfs5
         ok &= bind( "_THRASH_drawquadmesh@12", "THRASH_drawquadmesh", reinterpret_cast<void *>( &DrawQuadMeshHook ), m_DrawQuadMesh );
         ok &= bind( "_THRASH_drawspritemesh@12", "THRASH_drawspritemesh", reinterpret_cast<void *>( &DrawSpriteMeshHook ), m_DrawSpriteMesh );
         ok &= bind( "_THRASH_drawtristrip@12", "THRASH_drawtristrip", reinterpret_cast<void *>( &DrawTriStripIndexedHook ), m_DrawTriStripIndexed );
-        ok &= bind( "_THRASH_drawtristrip@8", "THRASH_drawtristrip", reinterpret_cast<void *>( &DrawTriStripPlainHook ), m_DrawTriStripPlain );
+        bind_optional( "_THRASH_drawtristrip@8", reinterpret_cast<void *>( &DrawTriStripPlainHook ), m_DrawTriStripPlain );
         ok &= bind( "_THRASH_drawtrifan@12", "THRASH_drawtrifan", reinterpret_cast<void *>( &DrawTriFanIndexedHook ), m_DrawTriFanIndexed );
-        ok &= bind( "_THRASH_drawtrifan@8", "THRASH_drawtrifan", reinterpret_cast<void *>( &DrawTriFanPlainHook ), m_DrawTriFanPlain );
+        bind_optional( "_THRASH_drawtrifan@8", reinterpret_cast<void *>( &DrawTriFanPlainHook ), m_DrawTriFanPlain );
         ok &= bind( "_THRASH_drawline@8", "THRASH_drawline", reinterpret_cast<void *>( &DrawLineHook ), m_DrawLine );
         ok &= bind( "_THRASH_clip@16", "THRASH_clip", reinterpret_cast<void *>( &ClipHook ), m_Clip );
 

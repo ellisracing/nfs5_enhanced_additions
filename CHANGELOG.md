@@ -5,6 +5,7 @@
 - Menus can leave the 640x480 letterbox and draw at the live resolution, including 4:3, 5:4, 16:10, 16:9, 21:9, 32:9 and other sizes read from the game. The 3D menu view uses the existing Hor+ camera. Controls are scaled evenly and kept inside `MenuUiMaxAspect` (default 16:9). Extra width is background.
 - `MenuFovMultiplier` scales the menu camera. `1.0` keeps the stock 75 degree view after the aspect correction. `FovMultiplier` still applies to races, so existing ini files keep their race view.
 - `WidescreenMenus = 0` restores the 640x480 menus.
+- Widescreen menus no longer treat the 640x480 front-end default in the race resolution globals as the live size. Menus use the saved Options mode or the desktop, and switch again after that size is known.
 
 ## 1.4.0 (2026-11-23)
 

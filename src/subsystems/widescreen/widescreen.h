@@ -35,8 +35,13 @@ namespace nfs5
         WidescreenSettings m_Settings;
         std::atomic<int> m_LoggedWidth = 0;
         std::atomic<int> m_LoggedHeight = 0;
+        void * m_ResolutionAccessor = nullptr;
+        int m_SavedMenuWidth = 0;
+        int m_SavedMenuHeight = 0;
+        int m_SavedMenuBpp = 0;
         bool m_Installed = false;
         bool m_MenuSurface = false;
+        bool m_ApplyingMenuMode = false;
 
         Widescreen() = default;
 
@@ -98,6 +103,21 @@ namespace nfs5
             int bpp
         );
 
+        // Selected Options mode from a live screen size accessor.
+        [[nodiscard]] static bool ReadAccessorResolution(
+            const void * accessor,
+            int & width,
+            int & height,
+            int & bpp
+        );
+
+        void RememberAccessorMode(
+            const void * accessor
+        );
+
+        // The game does not call the menu SetVideoMode sites again after Options size is known.
+        void ReapplyMenuVideoMode();
+
         // The desktop size in 32 bit, else in 16 bit, else the largest 32 bit mode.
         [[nodiscard]] static int FindDefaultMode(
             const void * accessor
@@ -143,7 +163,8 @@ namespace nfs5
             int & height
         ) const;
 
-        // Live menu size: race override, else the Options race size, else the desktop.
+        // Live menu size: race override, saved Options mode, a race size other than the
+        // 640x480 front-end default, else the desktop.
         [[nodiscard]] bool GetMenuResolution(
             int & width,
             int & height

@@ -100,6 +100,8 @@ Gamepads are read through [SDL3](https://libsdl.org), the game never talks to th
 | Unlocked resolutions | Every display mode of 640x480 and up is offered. The game used to hide modes behind a video memory estimate from 2000. |
 | Largest mode | The resolution list skipped the last entry of the driver mode table, usually the native resolution in 32 bit, so it was only offered in 16 bit. |
 | Race resolution | Races can use the Options resolution, the desktop resolution or any fixed size, in 16 or 32 bit color. |
+| Widescreen menus | Menus leave the 640x480 letterbox and use the live resolution. Controls keep their proportions inside `MenuUiMaxAspect`, and pictures and glyphs are scaled evenly. |
+| Menu field of view | `MenuFovMultiplier` scales the menu camera after Hor+. `1.0` keeps the stock 75 degree view. `FovMultiplier` still applies to races only. |
 
 ### HUD
 
@@ -205,8 +207,9 @@ with SilentPatch are skipped, so the two never patch the same code.
 
 ### 4. Play
 
-Start the game as usual and pick a resolution in *Options > Graphics*. Menus stay at 4:3, races
-use the wide resolution. The registry value that selects the game's driver is never written, the
+Start the game as usual and pick a resolution in *Options > Graphics*. Menus and races use that
+live resolution. Menu controls stay inside a centered band, 16:9 wide by default, and the extra
+width is the 3D background. The registry value that selects the game's driver is never written, the
 choice is made in `nfs5_enhanced.ini` every time the game starts.
 
 ---
@@ -222,7 +225,7 @@ Everything is set in `nfs5_enhanced.ini`, and every setting is explained in the 
 | `[Dx11]` | Internal resolution, antialiasing, anisotropic filtering, window mode and size, VSync, Alt+Tab behaviour, movie filter and fill. |
 | `[Affinity]` | Which threads are pinned and to which core. |
 | `[Timing]` | Precise game clock. |
-| `[Widescreen]` | Hor+, field of view, flares, resolution list, race resolution and color depth, car detail distance. |
+| `[Widescreen]` | Hor+, race and menu field of view, widescreen menus, menu UI width, flares, resolution list, race resolution and color depth, car detail distance. |
 | `[Framerate]` | Frame caps, interpolation. |
 | `[IO]`, `[Loading]` | Read chunk size, free space cache, optional `GameplayFixes` file overrides and CPU clock check. |
 | `[HudScaling]` | HUD size, text, gauge style, loading screen. |
@@ -239,7 +242,10 @@ Common adjustments:
 | I want | Set |
 |---|---|
 | The original field of view on a wide screen | `HorPlus = 0` |
-| A wider view | `FovMultiplier = 1.1` |
+| A wider race view | `FovMultiplier = 1.1` |
+| A wider menu view | `MenuFovMultiplier = 1.1` |
+| The old 640x480 menus | `WidescreenMenus = 0` |
+| Menu controls no wider than 4:3 | `MenuUiMaxAspect = 4:3` |
 | Races at the desktop resolution | `RaceResolution = desktop` |
 | A smaller or larger HUD | `ScaleMultiplier = 0.8` or `1.2` |
 | Softer or crisper text edges | `Sharpness = 0.3` or `1.2` |
@@ -271,7 +277,7 @@ Only used with the stock driver (`ThrashDriver = dx`). The included `DDrawCompat
 | `CpuAffinity` | `app` | A process wide pin also trapped DirectSound, DirectInput and the presentation thread on one core. NFS5 Enhanced pins only the game's threads. |
 | `CpuAffinityRotation` | `off` | Rotation rewrites the process mask and undoes the per thread pinning. |
 | `Antialiasing` | `msaa4x` | Better antialiasing. |
-| `ResolutionScale` | `display(1)` | The 640x480 menus, garage and showroom are rendered at full display resolution. |
+| `ResolutionScale` | `display(1)` | A frame smaller than the display, such as menus with `WidescreenMenus = 0`, is rendered at the size it covers on the display. |
 | `SpriteDetection`, `SpriteFilter`, `SpriteTexCoord` | `zconst`, `point`, `round` | Menu text and HUD art stay sharp while 3D keeps normal filtering. |
 | `SupportedResolutions` | 640x480 up to 4K | The game's driver keeps only about 30 modes. This list makes sure the wide ones are among them. You can edit the list on your own. |
 

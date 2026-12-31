@@ -289,8 +289,8 @@ namespace nfs5
 
     float TextQuality::DisplayFactor() const
     {
-        // Menus run at 640x480 and DDrawCompat renders them at the display resolution,
-        // races run at the display resolution themselves.
+        // The factor is the display height over the live game height. Widescreen menus
+        // run at that live height, so a menu frame already at the display size is not enlarged again.
         const int screen_height = hook::Ref<int>( game::var::SCREEN_HEIGHT );
 
         if (screen_height <= 0 || m_DesktopHeight <= 0)

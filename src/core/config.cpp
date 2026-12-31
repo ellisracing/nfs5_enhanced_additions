@@ -49,6 +49,34 @@ namespace nfs5
 
             return result;
         }
+
+        // '16:9', '4:3' or a plain ratio. Anything else keeps the 16:9 safe area.
+        float ReadMenuUiMaxAspect(
+            const std::wstring & path
+        )
+        {
+            std::array< wchar_t, VALUE_BUFFER_SIZE > buffer = {};
+            ::GetPrivateProfileStringW( L"Widescreen", L"MenuUiMaxAspect", L"16:9", buffer.data(), VALUE_BUFFER_SIZE, path.c_str() );
+            const std::wstring value = Trim( buffer.data() );
+            const wchar_t * text = value.c_str();
+            wchar_t * width_end = nullptr;
+            const float width = std::wcstof( text, &width_end );
+
+            if (width_end != text && *width_end == L':')
+            {
+                wchar_t * height_end = nullptr;
+                const float height = std::wcstof( width_end + 1, &height_end );
+
+                if (height_end != width_end + 1 && height > 0.0f && width > 0.0f)
+                    return std::clamp( width / height, 1.0f, 4.0f );
+            }
+            else if (width_end != text && *width_end == L'\0' && width >= 1.0f)
+            {
+                return std::clamp( width, 1.0f, 4.0f );
+            }
+
+            return 16.0f / 9.0f;
+        }
     }
 
     Config & Config::GetInstance()
@@ -194,6 +222,9 @@ namespace nfs5
         s.m_Widescreen.m_Enabled = ReadBool( L"Widescreen", L"Enabled", true );
         s.m_Widescreen.m_HorPlus = ReadBool( L"Widescreen", L"HorPlus", true );
         s.m_Widescreen.m_FovMultiplier = std::clamp( ReadFloat( L"Widescreen", L"FovMultiplier", 1.0f ), 0.5f, 2.0f );
+        s.m_Widescreen.m_MenuFovMultiplier = std::clamp( ReadFloat( L"Widescreen", L"MenuFovMultiplier", 1.0f ), 0.5f, 2.0f );
+        s.m_Widescreen.m_WidescreenMenus = ReadBool( L"Widescreen", L"WidescreenMenus", true );
+        s.m_Widescreen.m_MenuUiMaxAspect = ReadMenuUiMaxAspect( m_Path );
         s.m_Widescreen.m_FixSpriteAspect = ReadBool( L"Widescreen", L"FixSpriteAspect", true );
         s.m_Widescreen.m_UnlockResolutions = ReadBool( L"Widescreen", L"UnlockResolutions", true );
 
@@ -316,8 +347,9 @@ namespace nfs5
             static_cast<int>(s.m_Affinity.m_Mode), s.m_Affinity.m_GameCore, s.m_Affinity.m_PreferPerformanceCores );
         LOG_INFO( "  Timing QpcTimer={} HighResolutionWaitableTimer={} MaxCatchUpTicks={}",
             s.m_Timing.m_QpcTimer, s.m_Timing.m_HighResolutionWaitableTimer, s.m_Timing.m_MaxCatchUpTicks );
-        LOG_INFO( "  Widescreen Enabled={} HorPlus={} FovMultiplier={:.3f} FixSpriteAspect={} UnlockResolutions={} RaceResolution={}x{} RaceColorDepth={}",
+        LOG_INFO( "  Widescreen Enabled={} HorPlus={} FovMultiplier={:.3f} MenuFovMultiplier={:.3f} WidescreenMenus={} MenuUiMaxAspect={:.4f} FixSpriteAspect={} UnlockResolutions={} RaceResolution={}x{} RaceColorDepth={}",
             s.m_Widescreen.m_Enabled, s.m_Widescreen.m_HorPlus, s.m_Widescreen.m_FovMultiplier,
+            s.m_Widescreen.m_MenuFovMultiplier, s.m_Widescreen.m_WidescreenMenus, s.m_Widescreen.m_MenuUiMaxAspect,
             s.m_Widescreen.m_FixSpriteAspect, s.m_Widescreen.m_UnlockResolutions,
             s.m_Widescreen.m_RaceWidth, s.m_Widescreen.m_RaceHeight, s.m_Widescreen.m_RaceColorDepth );
         LOG_INFO( "  Framerate Enabled={} FpsLimit={} FrontendFpsLimit={} Interpolation={} InterpolateCamera={} SnapDistance={:.1f}",

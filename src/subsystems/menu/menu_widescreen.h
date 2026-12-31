@@ -1,0 +1,147 @@
+#pragma once
+
+// Widescreen front end.
+// Menus are authored at 640x480. Once the front end runs at the live resolution the
+// 3D room uses the existing Hor+ camera, and the 2D controls are scaled uniformly
+// into a centered band no wider than 'MenuUiMaxAspect'. Extra width is background.
+
+#include <memory>
+
+#include <safetyhook.hpp>
+
+#include "../../core/config.h"
+#include "../../core/hook_util.h"
+
+namespace nfs5
+{
+    struct MenuUiLayout
+    {
+        bool m_Active = false;
+        int m_ScreenWidth = 0;
+        int m_ScreenHeight = 0;
+        float m_Scale = 1.0f;
+        float m_OriginX = 0.0f;
+        float m_OriginY = 0.0f;
+    };
+
+    class MenuWidescreen
+    {
+    private:
+
+        WidescreenSettings m_Settings;
+        std::unique_ptr<safetyhook::InlineHook> m_MouseHook;
+        bool m_Installed = false;
+        bool m_DrawHooks = false;
+
+        void * m_DrawQuad = nullptr;
+        void * m_DrawSprite = nullptr;
+        void * m_DrawTri = nullptr;
+        void * m_DrawTriMesh = nullptr;
+        void * m_DrawQuadMesh = nullptr;
+        void * m_DrawSpriteMesh = nullptr;
+        void * m_DrawTriStripIndexed = nullptr;
+        void * m_DrawTriStripPlain = nullptr;
+        void * m_DrawTriFanIndexed = nullptr;
+        void * m_DrawTriFanPlain = nullptr;
+        void * m_DrawLine = nullptr;
+        void * m_Clip = nullptr;
+
+        MenuWidescreen() = default;
+
+        void OnDriverLoaded(
+            HMODULE module
+        );
+
+        void RestoreDrawHooks();
+
+        static int __cdecl MousePollHook(
+            int selector
+        );
+
+        static void __stdcall DrawQuadHook(
+            const void * a,
+            const void * b,
+            const void * c,
+            const void * d
+        );
+
+        static void __stdcall DrawSpriteHook(
+            const void * first,
+            const void * second
+        );
+
+        static void __stdcall DrawTriHook(
+            const void * a,
+            const void * b,
+            const void * c
+        );
+
+        static void __stdcall DrawTriMeshHook(
+            int count,
+            const void * vertices,
+            const int * indices
+        );
+
+        static void __stdcall DrawQuadMeshHook(
+            int count,
+            const void * vertices,
+            const int * indices
+        );
+
+        static void __stdcall DrawSpriteMeshHook(
+            int count,
+            const void * vertices,
+            const int * indices
+        );
+
+        static void __stdcall DrawTriStripIndexedHook(
+            int count,
+            const void * vertices,
+            const int * indices
+        );
+
+        static void __stdcall DrawTriStripPlainHook(
+            int count,
+            const void * vertices
+        );
+
+        static void __stdcall DrawTriFanIndexedHook(
+            int count,
+            const void * vertices,
+            const int * indices
+        );
+
+        static void __stdcall DrawTriFanPlainHook(
+            int count,
+            const void * vertices
+        );
+
+        static void __stdcall DrawLineHook(
+            const void * a,
+            const void * b
+        );
+
+        static int __stdcall ClipHook(
+            int x0,
+            int y0,
+            int x1,
+            int y1
+        );
+
+    public:
+
+        MenuWidescreen( const MenuWidescreen & ) = delete;
+        MenuWidescreen & operator=( const MenuWidescreen & ) = delete;
+
+        static MenuWidescreen & GetInstance();
+
+        bool Install(
+            const WidescreenSettings & settings
+        );
+
+        void Uninstall();
+
+        // Layout of the 640x480 controls on the live front end. Inactive when menus stay 640x480.
+        [[nodiscard]] MenuUiLayout CurrentLayout() const;
+    };
+}

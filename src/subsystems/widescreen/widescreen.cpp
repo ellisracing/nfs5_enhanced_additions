@@ -173,7 +173,7 @@ namespace nfs5
 
         if (self.m_Settings.m_HorPlus && aspect > 0.0f && fov_degrees > 0.0f)
         {
-            const float tan_half = std::tan( fov_degrees * 0.5f * DEG_TO_RAD ) * self.m_Settings.m_FovMultiplier;
+            const float tan_half = std::tan( fov_degrees * 0.5f * DEG_TO_RAD ) * self.ActiveFovMultiplier();
 
             if (correction >= 1.0f)
             {
@@ -214,7 +214,7 @@ namespace nfs5
         if (self.m_LodSizePatch.IsApplied())
         {
             // Undo the size loss of the wider horizontal fov, then apply the extra distance.
-            const float fov_compensation = self.m_Settings.m_HorPlus ? std::max( correction, 1.0f ) * self.m_Settings.m_FovMultiplier : 1.0f;
+            const float fov_compensation = self.m_Settings.m_HorPlus ? std::max( correction, 1.0f ) * self.ActiveFovMultiplier() : 1.0f;
             s_LodSizeScale = 640.0f * fov_compensation * self.m_Settings.m_LodDistanceScale;
         }
 
@@ -228,6 +228,20 @@ namespace nfs5
         }
 
         return result;
+    }
+
+
+    float Widescreen::ActiveFovMultiplier() const
+    {
+        const int width = hook::Ref< int >( game::var::SCREEN_WIDTH );
+        const int height = hook::Ref< int >( game::var::SCREEN_HEIGHT );
+        const bool front_end = hook::Ref< std::uint32_t >( game::menu::FRONT_END ) != 0;
+
+        // Menu scale applies only after the front end has left the forced 640x480 mode.
+        if (m_MenuSurface && front_end && (width != 640 || height != 480))
+            return m_Settings.m_MenuFovMultiplier;
+
+        return m_Settings.m_FovMultiplier;
     }
 
 
@@ -247,7 +261,7 @@ namespace nfs5
 
         float * half_fov = reinterpret_cast<float *>(view + 0x130);
         original = *half_fov;
-        const float tan_half = std::tan( original * DEG_TO_RAD ) * correction * m_Settings.m_FovMultiplier;
+        const float tan_half = std::tan( original * DEG_TO_RAD ) * correction * ActiveFovMultiplier();
 
         // A little margin, the sky test only samples the corners and edge midpoints of a patch.
         *half_fov = std::min( std::atan( tan_half ) * RAD_TO_DEG * 1.05f, MAX_FOV_DEGREES * 0.5f );
@@ -348,6 +362,14 @@ namespace nfs5
 
         const std::uintptr_t caller = NFS5_RETURN_ADDRESS();
         const bool race_switch = caller == game::fn::SET_VIDEO_MODE_RACE_START_RETURN.Get() || caller == game::fn::SET_VIDEO_MODE_RACE_OPTIONS_RETURN.Get();
+        const bool menu_switch = caller == game::fn::SET_VIDEO_MODE_MENU_RETURN.Get()
+            || caller == game::fn::SET_VIDEO_MODE_MENU_ENTER_RETURN.Get()
+            || caller == game::fn::SET_VIDEO_MODE_MENU_LEAVE_RETURN.Get();
+
+        if (race_switch)
+        {
+            self.m_MenuSurface = false;
+        }
 
         if (race_switch)
         {
@@ -385,7 +407,69 @@ namespace nfs5
             }
         }
 
+        if (menu_switch && self.m_Settings.m_WidescreenMenus && width == 640 && height == 480)
+        {
+            int menu_width = 0;
+            int menu_height = 0;
+
+            if (self.GetMenuResolution( menu_width, menu_height ))
+            {
+                int menu_bpp = bpp;
+
+                if (!FindThrashMode( menu_width, menu_height, menu_bpp ))
+                {
+                    if (FindThrashMode( menu_width, menu_height, 32 ))
+                        menu_bpp = 32;
+                    else if (FindThrashMode( menu_width, menu_height, 16 ))
+                        menu_bpp = 16;
+                    else
+                        menu_bpp = 0;
+                }
+
+                if (menu_bpp != 0)
+                {
+                    LOG_INFO( "Menu video mode {}x{}x{} overridden to {}x{}x{}", width, height, bpp, menu_width, menu_height, menu_bpp );
+                    width = menu_width;
+                    height = menu_height;
+                    bpp = menu_bpp;
+                    self.m_MenuSurface = width != 640 || height != 480;
+                }
+                else
+                {
+                    LOG_WARN( "Menu video mode {}x{} is not in the driver mode list, menus stay 640x480", menu_width, menu_height );
+                    self.m_MenuSurface = false;
+                }
+            }
+        }
+        else if (menu_switch)
+        {
+            self.m_MenuSurface = false;
+        }
+
         return self.m_SetVideoModeHook->thiscall< int >( context, width, height, bpp, flags );
+    }
+
+
+    bool Widescreen::GetMenuResolution(
+        int & width,
+        int & height
+    ) const
+    {
+        // Same live size the races use, never a fixed 1920x1080.
+        if (GetRaceResolutionOverride( width, height ))
+            return width >= 640 && height >= 480;
+
+        const int race_width = hook::Ref< int >( game::var::RACE_WIDTH );
+        const int race_height = hook::Ref< int >( game::var::RACE_HEIGHT );
+
+        if (race_width >= 640 && race_height >= 480)
+        {
+            width = race_width;
+            height = race_height;
+            return true;
+        }
+
+        return GetDesktopSize( width, height );
     }
 
 
@@ -682,7 +766,8 @@ namespace nfs5
             ok &= m_ModeFilterHook != nullptr;
         }
 
-        if (settings.m_RaceWidth != 0 || settings.m_RaceColorDepth != 0)
+        // Menus need the mode hook even when races keep the Options resolution.
+        if (settings.m_WidescreenMenus || settings.m_RaceWidth != 0 || settings.m_RaceColorDepth != 0)
         {
             m_SetVideoModeHook = hook::CreateInline( "SetVideoMode", fn::SET_VIDEO_MODE.m_Address, fn::SET_VIDEO_MODE.m_Signature,
                 reinterpret_cast<void *>(&SetVideoModeHook) );

@@ -167,6 +167,12 @@ namespace nfs5::game
         inline constexpr GameAddr SET_VIDEO_MODE_RACE_START_RETURN = 0x004B6CBE;
         inline constexpr GameAddr SET_VIDEO_MODE_RACE_OPTIONS_RETURN = 0x00415633;
 
+        // Front end mode switches that pass 640x480. Return addresses of the calls in
+        // 'sub_4D3420', 'sub_4DD600' and the second switch in 'sub_4DD600'.
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_RETURN = 0x004D3445;
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_ENTER_RETURN = 0x004DD624;
+        inline constexpr GameAddr SET_VIDEO_MODE_MENU_LEAVE_RETURN = 0x004DD724;
+
         // EA file layer open.
         inline constexpr Site FILE_LAYER_OPEN =
         {
@@ -779,6 +785,12 @@ namespace nfs5::game
         // Mouse position of the game, as carried by the mouse events.
         inline constexpr GameAddr MOUSE_X = 0x0069E07C;
         inline constexpr GameAddr MOUSE_Y = 0x0069E080;
+
+        // Input poll that refreshes the mouse position, cdecl, one selector argument.
+        inline constexpr Site MOUSE_POLL =
+        {
+            0x005372A0, "8B 44 24 04 83 EC 10"
+        };
 
         // Non zero while the front end runs.
         inline constexpr GameAddr FRONT_END = 0x0065B928;

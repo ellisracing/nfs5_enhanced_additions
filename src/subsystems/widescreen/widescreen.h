@@ -36,6 +36,7 @@ namespace nfs5
         std::atomic<int> m_LoggedWidth = 0;
         std::atomic<int> m_LoggedHeight = 0;
         bool m_Installed = false;
+        bool m_MenuSurface = false;
 
         Widescreen() = default;
 
@@ -141,5 +142,20 @@ namespace nfs5
             int & width,
             int & height
         ) const;
+
+        // Live menu size: race override, else the Options race size, else the desktop.
+        [[nodiscard]] bool GetMenuResolution(
+            int & width,
+            int & height
+        ) const;
+
+        // True while the front end is drawing at the live resolution instead of 640x480.
+        [[nodiscard]] bool MenuSurfaceActive() const
+        {
+            return m_MenuSurface;
+        }
+
+        // FOV scale for the camera being set: menu scale on a wide front end, race scale otherwise.
+        [[nodiscard]] float ActiveFovMultiplier() const;
     };
 }

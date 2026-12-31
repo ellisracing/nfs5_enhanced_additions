@@ -38,6 +38,9 @@ namespace nfs5
         std::unique_ptr<safetyhook::InlineHook> m_ShapeHook;
         std::unique_ptr<safetyhook::InlineHook> m_BootTileHook;
         std::unique_ptr<safetyhook::InlineHook> m_WindowHook;
+        std::unique_ptr<safetyhook::InlineHook> m_FrontEndPaintHook;
+        std::unique_ptr<safetyhook::InlineHook> m_BackgroundDrawHook;
+        void * m_BackgroundDrawTarget = nullptr;
         std::unique_ptr<safetyhook::MidHook> m_BackgroundPaintHook;
         std::unique_ptr<safetyhook::MidHook> m_BackgroundPaintEndHook;
         bool m_Installed = false;
@@ -64,6 +67,8 @@ namespace nfs5
 
         void RestoreDrawHooks();
 
+        void EnsureBackgroundDrawHook();
+
         static int __cdecl MousePollHook(
             int selector
         );
@@ -83,6 +88,17 @@ namespace nfs5
         );
 
         static void __fastcall WindowDrawHook(
+            void * self,
+            void * edx,
+            void * paint
+        );
+
+        static void __fastcall FrontEndPaintHook(
+            void * self,
+            void * edx
+        );
+
+        static void __fastcall BackgroundWindowDrawHook(
             void * self,
             void * edx,
             void * paint

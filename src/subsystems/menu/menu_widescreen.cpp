@@ -148,6 +148,52 @@ namespace nfs5
             return s_BackgroundPaint || s_BackgroundDrawDepth > 0;
         }
 
+        bool InGameImage(
+            const void * address
+        )
+        {
+            if (address == nullptr)
+                return false;
+
+            const auto base = reinterpret_cast<std::uintptr_t>( ::GetModuleHandleW( nullptr ) );
+            const auto * dos = reinterpret_cast<const IMAGE_DOS_HEADER *>( base );
+            const auto * nt = reinterpret_cast<const IMAGE_NT_HEADERS *>( base + dos->e_lfanew );
+            const auto value = reinterpret_cast<std::uintptr_t>( address );
+            return value >= base && value < base + nt->OptionalHeader.SizeOfImage;
+        }
+
+        bool BackgroundWindowOrChild(
+            void * window
+        )
+        {
+            void * background = BackgroundWindow();
+
+            if (background == nullptr || window == nullptr)
+                return false;
+
+            for (int depth = 0; window != nullptr && depth < 16; ++depth)
+            {
+                if (window == background)
+                    return true;
+
+                window = *reinterpret_cast<void * *>( static_cast<std::uint8_t *>( window ) + game::menu::CONTROL_PARENT );
+            }
+
+            return false;
+        }
+
+        bool CoversDesignCanvas(
+            int x0,
+            int y0,
+            int x1,
+            int y1
+        )
+        {
+            return x0 <= 0 && y0 <= 0
+                && x1 >= static_cast<int>( DESIGN_WIDTH )
+                && y1 >= static_cast<int>( DESIGN_HEIGHT );
+        }
+
         bool BootTileReturn(
             std::uintptr_t caller
         )
@@ -562,6 +608,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawQuadFn>( self.m_DrawQuad );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
         const std::uint8_t * corners[4] = {
             static_cast<const std::uint8_t *>( a ),
             static_cast<const std::uint8_t *>( b ),
@@ -596,6 +643,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawSpriteFn>( self.m_DrawSprite );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
         const auto * a = static_cast<const std::uint8_t *>( first );
         const auto * b = static_cast<const std::uint8_t *>( second );
 
@@ -625,6 +673,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawTriFn>( self.m_DrawTri );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
         const std::uint8_t * corners[3] = {
             static_cast<const std::uint8_t *>( a ),
             static_cast<const std::uint8_t *>( b ),
@@ -658,6 +707,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawLineFn>( self.m_DrawLine );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
         const auto * pa = static_cast<const std::uint8_t *>( a );
         const auto * pb = static_cast<const std::uint8_t *>( b );
 
@@ -760,6 +810,7 @@ namespace nfs5
         const int * indices
     )
     {
+        GetInstance().EnsureBackgroundDrawHook();
         DrawMappedMesh( reinterpret_cast<DrawMeshFn>( GetInstance().m_DrawTriMesh ), count, vertices, indices, count * 3 );
     }
 
@@ -769,6 +820,7 @@ namespace nfs5
         const int * indices
     )
     {
+        GetInstance().EnsureBackgroundDrawHook();
         DrawMappedMesh( reinterpret_cast<DrawMeshFn>( GetInstance().m_DrawQuadMesh ), count, vertices, indices, count * 4 );
     }
 
@@ -778,6 +830,7 @@ namespace nfs5
         const int * indices
     )
     {
+        GetInstance().EnsureBackgroundDrawHook();
         DrawMappedMesh( reinterpret_cast<DrawMeshFn>( GetInstance().m_DrawSpriteMesh ), count, vertices, indices, count * 2 );
     }
 
@@ -787,6 +840,7 @@ namespace nfs5
         const int * indices
     )
     {
+        GetInstance().EnsureBackgroundDrawHook();
         DrawMappedMesh( reinterpret_cast<DrawMeshFn>( GetInstance().m_DrawTriStripIndexed ), count, vertices, indices, count + 2 );
     }
 
@@ -796,6 +850,7 @@ namespace nfs5
         const int * indices
     )
     {
+        GetInstance().EnsureBackgroundDrawHook();
         DrawMappedMesh( reinterpret_cast<DrawMeshFn>( GetInstance().m_DrawTriFanIndexed ), count, vertices, indices, count + 2 );
     }
 
@@ -807,6 +862,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawStripPlainFn>( self.m_DrawTriStripPlain );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
 
         if (!layout.m_Active || vertices == nullptr || count <= 0)
         {
@@ -843,6 +899,7 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<DrawStripPlainFn>( self.m_DrawTriFanPlain );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
 
         if (!layout.m_Active || vertices == nullptr || count <= 0)
         {
@@ -881,10 +938,16 @@ namespace nfs5
         MenuWidescreen & self = GetInstance();
         const auto original = reinterpret_cast<ClipFn>( self.m_Clip );
         const MenuUiLayout layout = self.CurrentLayout();
+        self.EnsureBackgroundDrawHook();
 
         const bool design_clip = x0 >= -static_cast<int>( DESIGN_MARGIN ) && y0 >= -static_cast<int>( DESIGN_MARGIN )
             && x1 <= static_cast<int>( DESIGN_WIDTH + DESIGN_MARGIN ) && y1 <= static_cast<int>( DESIGN_HEIGHT + DESIGN_MARGIN )
             && (x1 - x0) < static_cast<int>( DESIGN_WIDTH + DESIGN_MARGIN * 2.0f );
+
+        // A clip that covers the 640x480 canvas must open to the live screen. Mapping it with the
+        // UI stretch would hold the zoomed background inside the 16:9 controls and leave the sides empty.
+        if (layout.m_Active && CoversDesignCanvas( x0, y0, x1, y1 ))
+            return original( 0, 0, layout.m_ScreenWidth, layout.m_ScreenHeight );
 
         if (layout.m_Active && design_clip && layout.m_ScreenWidth > 640)
         {
@@ -964,8 +1027,8 @@ namespace nfs5
     )
     {
         MenuWidescreen & owner = GetInstance();
-        void * background = BackgroundWindow();
-        const bool mine = background != nullptr && self == background;
+        owner.EnsureBackgroundDrawHook();
+        const bool mine = BackgroundWindowOrChild( self );
 
         if (mine)
             ++s_BackgroundDrawDepth;
@@ -974,6 +1037,80 @@ namespace nfs5
 
         if (mine)
             --s_BackgroundDrawDepth;
+    }
+
+    void __fastcall MenuWidescreen::FrontEndPaintHook(
+        void * self,
+        void *
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        owner.EnsureBackgroundDrawHook();
+        owner.m_FrontEndPaintHook->thiscall< void >( self );
+    }
+
+    void __fastcall MenuWidescreen::BackgroundWindowDrawHook(
+        void * self,
+        void *,
+        void * paint
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        const bool mine = BackgroundWindowOrChild( self );
+
+        if (mine)
+            ++s_BackgroundDrawDepth;
+
+        owner.m_BackgroundDrawHook->thiscall< void >( self, paint );
+
+        if (mine)
+            --s_BackgroundDrawDepth;
+    }
+
+    void MenuWidescreen::EnsureBackgroundDrawHook()
+    {
+        if (!m_Installed || !m_Settings.m_WidescreenMenus)
+            return;
+
+        void * background = BackgroundWindow();
+
+        if (background == nullptr)
+            return;
+
+        void * * vtable = *reinterpret_cast<void * * *>( background );
+
+        if (vtable == nullptr || !InGameImage( vtable ))
+            return;
+
+        void * draw = vtable[game::menu::WINDOW_DRAW_SLOT / sizeof( void * )];
+
+        if (draw == nullptr || !InGameImage( draw ))
+            return;
+
+        const auto window_draw = reinterpret_cast<void *>( game::menu::WINDOW_DRAW.m_Address.Get() );
+
+        // The shared Window::draw hook already marks this window when that method is the paint slot.
+        if (draw == window_draw && m_WindowHook)
+            return;
+
+        if (draw == m_BackgroundDrawTarget && m_BackgroundDrawHook)
+            return;
+
+        m_BackgroundDrawHook.reset();
+        m_BackgroundDrawTarget = nullptr;
+
+        auto created = safetyhook::InlineHook::create( draw, reinterpret_cast<void *>( &BackgroundWindowDrawHook ) );
+
+        if (!created)
+        {
+            LOG_ERROR( "Menu background draw at {:08X} failed to hook, background tiles may keep the UI stretch",
+                reinterpret_cast<std::uintptr_t>( draw ) );
+            return;
+        }
+
+        m_BackgroundDrawHook = std::make_unique<safetyhook::InlineHook>( std::move( *created ) );
+        m_BackgroundDrawTarget = draw;
+        LOG_INFO( "Menu background draw hooked at {:08X}", reinterpret_cast<std::uintptr_t>( draw ) );
     }
 
     void MenuWidescreen::BackgroundPaintHook(
@@ -1106,11 +1243,21 @@ namespace nfs5
         if (!m_BootTileHook)
             LOG_ERROR( "Boot tile blit does not match, the loadscrn picture stays in the top-left corner" );
 
-        m_WindowHook = hook::CreateInline( "MenuWindowDraw", game::menu::WINDOW_DRAW.m_Address, game::menu::WINDOW_DRAW.m_Signature,
+        const auto window_draw = game::menu::WINDOW_DRAW.m_Address.Get();
+        const std::string_view window_signature = hook::MatchBytes( window_draw, game::menu::WINDOW_DRAW.m_Signature )
+            ? game::menu::WINDOW_DRAW.m_Signature
+            : game::menu::WINDOW_DRAW_MOV;
+        m_WindowHook = hook::CreateInline( "MenuWindowDraw", window_draw, window_signature,
             reinterpret_cast<void *>( &WindowDrawHook ) );
 
         if (!m_WindowHook)
             LOG_ERROR( "Menu window draw does not match, background tiles may keep the UI stretch" );
+
+        m_FrontEndPaintHook = hook::CreateInline( "MenuFrontEndPaint", game::menu::FRONT_END_PAINT.m_Address,
+            game::menu::FRONT_END_PAINT.m_Signature, reinterpret_cast<void *>( &FrontEndPaintHook ) );
+
+        if (!m_FrontEndPaintHook)
+            LOG_ERROR( "Menu front-end paint does not match, the background draw hook is installed from the next menu draw" );
 
         m_BackgroundPaintHook = hook::CreateMid( "MenuBackgroundPaint", game::menu::BACKGROUND_PAINT.m_Address,
             game::menu::BACKGROUND_PAINT.m_Signature, &BackgroundPaintHook );
@@ -1137,6 +1284,9 @@ namespace nfs5
     void MenuWidescreen::Uninstall()
     {
         RestoreDrawHooks();
+        m_BackgroundDrawHook.reset();
+        m_BackgroundDrawTarget = nullptr;
+        m_FrontEndPaintHook.reset();
         m_BackgroundPaintEndHook.reset();
         m_BackgroundPaintHook.reset();
         m_WindowHook.reset();

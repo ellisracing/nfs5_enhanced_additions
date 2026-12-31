@@ -801,6 +801,18 @@ namespace nfs5::game
         // Background window of the front-end object, painted before the screen and the bottom bar.
         inline constexpr std::size_t FRONT_END_BACKGROUND = 0xE4;
 
+        // Parent control. 'Window::addChild' stores the parent at this offset.
+        inline constexpr std::size_t CONTROL_PARENT = 0xD0;
+
+        // Vtable byte offset of the paint method, 'call [vtable+3Ch]'.
+        inline constexpr std::size_t WINDOW_DRAW_SLOT = 0x3C;
+
+        // Front-end paint, thiscall, no stack arguments. Installs the background draw hook before the window paints.
+        inline constexpr Site FRONT_END_PAINT =
+        {
+            0x004D2F30, "83 EC 0C 53 56 57 8B F1"
+        };
+
         // Boot loadscrn tiles. cdecl, shape, x, y, width, height. The game scaler writes the destination rect.
         inline constexpr Site BOOT_TILE_BLIT =
         {
@@ -819,11 +831,14 @@ namespace nfs5::game
             0x004D30EA, "8B 8E DC 00 00 00"
         };
 
-        // Window::draw, thiscall, one stack argument.
+        // Window::draw, thiscall, one stack argument. The middle instruction is 'lea eax, [esp]' or 'mov eax, esp'.
         inline constexpr Site WINDOW_DRAW =
         {
             0x00528760, "83 EC 08 ? ? ? 56 57 8B F9 50"
         };
+
+        inline constexpr std::string_view WINDOW_DRAW_MOV =
+            "83 EC 08 8B C4 56 57 8B F9 50";
 
         // Software blit clip, right and bottom, in pixels.
         inline constexpr GameAddr BLIT_CLIP_RIGHT = 0x005DE63C;

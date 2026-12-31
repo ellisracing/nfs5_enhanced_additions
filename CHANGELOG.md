@@ -9,6 +9,7 @@
 - Intro images and intro/menu movies stay 640x480 sources and scale to the screen height. Menu controls fill the height and stretch to 16:9 by default. `MenuUiStretch = screen` stretches them to the full live screen. Menu backgrounds zoom uniformly to fill the sides, cropping some of the top and bottom.
 - The boot picture `FEData\Art\loadscrn.fsh` is scaled uniformly to the screen height and centered. The 552x47 `porsche.fsh` wordmark is left as it is.
 - Every menu background keeps its FSH tile order and uses one uniform cover zoom. The stock bottom black bar stays on the menu UI and is drawn on every menu.
+- Menu backgrounds zoom with their own aspect ratio until they cover the live screen. On screens wider than 16:9 the sides fill and the top and bottom crop. The zoom is not held inside the 16:9 controls.
 
 ## 1.4.0 (2026-11-23)
 

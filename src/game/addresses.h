@@ -831,14 +831,54 @@ namespace nfs5::game
             0x004D30EA, "8B 8E DC 00 00 00"
         };
 
-        // Window::draw, thiscall, one stack argument. The middle instruction is 'lea eax, [esp]' or 'mov eax, esp'.
+        // Window::draw, thiscall, one stack argument. USA 3.5 uses 'lea eax, [esp+0]'.
         inline constexpr Site WINDOW_DRAW =
         {
-            0x00528760, "83 EC 08 ? ? ? 56 57 8B F9 50"
+            0x00528760, "83 EC 08 8D 44 24 00 56 57 8B F9 50"
         };
+
+        inline constexpr std::string_view WINDOW_DRAW_LEA =
+            "83 EC 08 8D 04 24 56 57 8B F9 50";
 
         inline constexpr std::string_view WINDOW_DRAW_MOV =
             "83 EC 08 8B C4 56 57 8B F9 50";
+
+        // Menu shape queue. The tree pointer is at 'SHAPE_QUEUE'. Nodes store the insert serial at +0x14.
+        inline constexpr GameAddr SHAPE_QUEUE = 0x0065B958;
+
+        // Allocates a queue node and copies the insert record. thiscall, one stack argument, returns the node.
+        inline constexpr Site SHAPE_NODE_ALLOC =
+        {
+            0x004DAD30, "A1 E8 4F 5E 00 53 56 57 8B 48 28"
+        };
+
+        // Flushes the shape queue. cdecl, no arguments. Serials restart at 0 when it begins.
+        inline constexpr Site SHAPE_FLUSH =
+        {
+            0x004DA5F0, "51 57 8B 3D 58 B9 65 00 C7 05 70 B9 65 00 00 00 00 00"
+        };
+
+        // Per-shape submit helpers called from the flush. thiscall.
+        inline constexpr Site SHAPE_SUBMIT_DEPTH =
+        {
+            0x00536D10, "8B 44 24 04 89 41 24 C2 04 00"
+        };
+
+        inline constexpr Site SHAPE_SUBMIT_STATE =
+        {
+            0x00536CC0, "8B 44 24 04 8B 49 04 50 6A 0C"
+        };
+
+        inline constexpr Site SHAPE_SUBMIT_DRAW =
+        {
+            0x005369A0, "83 EC 10 8B 44 24 14 8B 54 24 18"
+        };
+
+        // Quad batch draw used by the flush. thiscall, three stack arguments.
+        inline constexpr Site SHAPE_BATCH_DRAW =
+        {
+            0x0053F1B0, "8B 54 24 0C 53 56 57 33 FF 8B F1"
+        };
 
         // Software blit clip, right and bottom, in pixels.
         inline constexpr GameAddr BLIT_CLIP_RIGHT = 0x005DE63C;

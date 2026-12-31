@@ -143,9 +143,241 @@ namespace nfs5
             return *reinterpret_cast<void * *>( front_end + game::menu::FRONT_END_BACKGROUND );
         }
 
+        // Serials of shapes queued while the background window paints. The flush submits
+        // them later, after the paint markers have already been cleared.
+        std::vector<std::uint32_t> s_BackgroundSerials;
+        std::vector<std::uint8_t> s_BackgroundBatches;
+        std::size_t s_BackgroundBatchIndex = 0;
+        bool s_BackgroundSubmit = false;
+        int s_FlushDepth = 0;
+
+        bool Readable(
+            const void * address,
+            std::size_t size
+        )
+        {
+            if (address == nullptr || size == 0)
+                return false;
+
+            MEMORY_BASIC_INFORMATION info = {};
+
+            if (::VirtualQuery( address, &info, sizeof( info ) ) == 0)
+                return false;
+
+            if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0)
+                return false;
+
+            const auto start = reinterpret_cast<std::uintptr_t>( address );
+            const auto region_end = reinterpret_cast<std::uintptr_t>( info.BaseAddress ) + info.RegionSize;
+            return start + size <= region_end;
+        }
+
+        bool BackgroundSerial(
+            std::uint32_t serial
+        )
+        {
+            for (std::uint32_t tagged : s_BackgroundSerials)
+            {
+                if (tagged == serial)
+                    return true;
+            }
+
+            return false;
+        }
+
+        void TagBackgroundSerial(
+            std::uint32_t serial
+        )
+        {
+            if (!BackgroundSerial( serial ))
+                s_BackgroundSerials.push_back( serial );
+        }
+
+        std::uint8_t * QueueNode(
+            std::uint8_t * node
+        )
+        {
+            if (!Readable( node, 0x34 ))
+                return nullptr;
+
+            return node;
+        }
+
+        std::uint8_t * NextQueueNode(
+            std::uint8_t * node
+        )
+        {
+            node = QueueNode( node );
+
+            if (node == nullptr)
+                return nullptr;
+
+            auto * right = *reinterpret_cast<std::uint8_t * *>( node + 0x0C );
+
+            if (right != nullptr)
+            {
+                node = QueueNode( right );
+
+                for (int step = 0; node != nullptr && step < 4096; ++step)
+                {
+                    auto * left = *reinterpret_cast<std::uint8_t * *>( node + 0x08 );
+
+                    if (left == nullptr)
+                        return node;
+
+                    node = QueueNode( left );
+                }
+
+                return nullptr;
+            }
+
+            auto * parent = QueueNode( *reinterpret_cast<std::uint8_t * *>( node + 0x04 ) );
+
+            for (int step = 0; parent != nullptr && step < 4096; ++step)
+            {
+                auto * parent_right = *reinterpret_cast<std::uint8_t * *>( parent + 0x0C );
+
+                if (node != parent_right)
+                    break;
+
+                node = parent;
+                parent = QueueNode( *reinterpret_cast<std::uint8_t * *>( node + 0x04 ) );
+            }
+
+            if (parent == nullptr)
+                return nullptr;
+
+            auto * node_right = *reinterpret_cast<std::uint8_t * *>( node + 0x0C );
+            return node_right == parent ? node : parent;
+        }
+
+        bool NodeTagged(
+            std::uint8_t * node
+        )
+        {
+            node = QueueNode( node );
+
+            if (node == nullptr)
+                return false;
+
+            return BackgroundSerial( *reinterpret_cast<std::uint32_t *>( node + 0x14 ) );
+        }
+
+        // Same walk the flush uses, so each quad batch draw can be matched to the nodes it submits.
+        void ClassifyBackgroundBatches()
+        {
+            s_BackgroundBatches.clear();
+            s_BackgroundBatchIndex = 0;
+
+            auto * queue = hook::Ref<std::uint8_t *>( game::menu::SHAPE_QUEUE );
+
+            if (!Readable( queue, 8 ))
+                return;
+
+            const int count = *reinterpret_cast<int *>( queue + 4 );
+
+            if (count <= 0)
+                return;
+
+            auto * head = QueueNode( *reinterpret_cast<std::uint8_t * *>( queue ) );
+
+            if (head == nullptr)
+                return;
+
+            auto * node = QueueNode( *reinterpret_cast<std::uint8_t * *>( head + 0x08 ) );
+            auto * batch = node;
+            int batch_count = 0;
+
+            for (int step = 0; node != nullptr && step < count + 2; ++step)
+            {
+                bool flush_batch = false;
+
+                if (batch_count != 0)
+                {
+                    auto * current = QueueNode( node );
+                    auto * start = QueueNode( batch );
+
+                    if (current == nullptr || start == nullptr)
+                        return;
+
+                    if (*reinterpret_cast<std::uint32_t *>( current + 0x10 ) != *reinterpret_cast<std::uint32_t *>( start + 0x10 )
+                        || *reinterpret_cast<std::uint32_t *>( current + 0x1C ) != *reinterpret_cast<std::uint32_t *>( start + 0x1C )
+                        || current[0x18] != start[0x18])
+                        flush_batch = true;
+                }
+
+                if (!flush_batch && batch_count == 0x32)
+                    flush_batch = true;
+
+                if (!flush_batch && node == head)
+                    flush_batch = true;
+
+                if (flush_batch)
+                {
+                    if (batch_count != 0)
+                    {
+                        auto * start = QueueNode( batch );
+
+                        if (start != nullptr && *reinterpret_cast<std::uint32_t *>( start + 0x10 ) == 0)
+                        {
+                            bool all = true;
+                            auto * walk = start;
+
+                            for (int i = 0; i < batch_count && walk != nullptr; ++i)
+                            {
+                                if (!NodeTagged( walk ))
+                                    all = false;
+
+                                walk = NextQueueNode( walk );
+                            }
+
+                            s_BackgroundBatches.push_back( all ? 1 : 0 );
+                        }
+                    }
+
+                    batch_count = 0;
+                    batch = node;
+                }
+
+                if (node == head)
+                    break;
+
+                node = NextQueueNode( node );
+                ++batch_count;
+            }
+        }
+
+        std::uint8_t * FlushShapeNode(
+            const void * first_stack_arg,
+            std::uintptr_t expected_return,
+            std::size_t node_from_arg
+        )
+        {
+            if (first_stack_arg == nullptr)
+                return nullptr;
+
+            const auto * slot = static_cast<const std::uint8_t *>( first_stack_arg );
+            const auto caller = *reinterpret_cast<const std::uintptr_t *>( slot - 4 );
+
+            if (caller != expected_return)
+                return nullptr;
+
+            auto * node = *reinterpret_cast<std::uint8_t * const *>( slot + node_from_arg );
+            return QueueNode( node );
+        }
+
+        void MarkShapeSubmit(
+            std::uint8_t * node
+        )
+        {
+            s_BackgroundSubmit = node != nullptr
+                && *reinterpret_cast<std::uint32_t *>( node + 0x10 ) != 0
+                && NodeTagged( node );
+        }
+
         bool BackgroundPass()
         {
-            return s_BackgroundPaint || s_BackgroundDrawDepth > 0;
+            return s_BackgroundPaint || s_BackgroundDrawDepth > 0 || s_BackgroundSubmit;
         }
 
         bool InGameImage(
@@ -1067,6 +1299,117 @@ namespace nfs5
             --s_BackgroundDrawDepth;
     }
 
+    void * __fastcall MenuWidescreen::ShapeNodeHook(
+        void * self,
+        void *,
+        void * record
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        void * node = owner.m_ShapeNodeHook->thiscall< void * >( self, record );
+
+        // Only the menu shape queue uses this allocator for queued pictures and quads.
+        if (BackgroundPass() && node != nullptr && self == hook::Ref<void *>( game::menu::SHAPE_QUEUE )
+            && Readable( node, 0x18 ))
+        {
+            TagBackgroundSerial( *reinterpret_cast<std::uint32_t *>( static_cast<std::uint8_t *>( node ) + 0x14 ) );
+        }
+
+        return node;
+    }
+
+    void __cdecl MenuWidescreen::ShapeFlushHook()
+    {
+        MenuWidescreen & owner = GetInstance();
+
+        if (s_FlushDepth == 0)
+            ClassifyBackgroundBatches();
+
+        ++s_FlushDepth;
+        owner.m_ShapeFlushHook->ccall< void >();
+        --s_FlushDepth;
+
+        if (s_FlushDepth == 0)
+        {
+            s_BackgroundSubmit = false;
+            s_BackgroundSerials.clear();
+            s_BackgroundBatches.clear();
+            s_BackgroundBatchIndex = 0;
+        }
+    }
+
+    void __fastcall MenuWidescreen::ShapeDepthHook(
+        void * self,
+        void *,
+        std::uint32_t depth
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        MarkShapeSubmit( FlushShapeNode( &depth, 0x004DA741, 0x14 ) );
+        owner.m_ShapeDepthHook->thiscall< void >( self, depth );
+    }
+
+    void __fastcall MenuWidescreen::ShapeStateHook(
+        void * self,
+        void *,
+        std::uint32_t state
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        auto * node = FlushShapeNode( &state, 0x004DA754, 0x14 );
+
+        if (node != nullptr && *reinterpret_cast<std::uint32_t *>( node + 0x30 ) != state)
+            node = nullptr;
+
+        MarkShapeSubmit( node );
+        owner.m_ShapeStateHook->thiscall< void >( self, state );
+    }
+
+    void __fastcall MenuWidescreen::ShapeDrawHook(
+        void * self,
+        void *,
+        std::uint32_t x,
+        std::uint32_t y,
+        std::uint32_t extra
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        auto * node = FlushShapeNode( &x, 0x004DA76F, 0x1C );
+
+        if (node != nullptr && *reinterpret_cast<std::uint32_t *>( node + 0x20 ) != x)
+            node = nullptr;
+
+        MarkShapeSubmit( node );
+        owner.m_ShapeDrawHook->thiscall< void >( self, x, y, extra );
+        s_BackgroundSubmit = false;
+    }
+
+    void __fastcall MenuWidescreen::ShapeBatchHook(
+        void * self,
+        void *,
+        void * batch,
+        int mode,
+        int count
+    )
+    {
+        MenuWidescreen & owner = GetInstance();
+        const auto caller = NFS5_RETURN_ADDRESS();
+        const bool tagged = caller == 0x004DA712
+            && s_BackgroundBatchIndex < s_BackgroundBatches.size()
+            && s_BackgroundBatches[s_BackgroundBatchIndex] != 0;
+
+        if (caller == 0x004DA712 && s_BackgroundBatchIndex < s_BackgroundBatches.size())
+            ++s_BackgroundBatchIndex;
+
+        if (tagged)
+            s_BackgroundSubmit = true;
+
+        owner.m_ShapeBatchHook->thiscall< void >( self, batch, mode, count );
+
+        if (tagged)
+            s_BackgroundSubmit = false;
+    }
+
     void MenuWidescreen::EnsureBackgroundDrawHook()
     {
         if (!m_Installed || !m_Settings.m_WidescreenMenus)
@@ -1244,9 +1587,15 @@ namespace nfs5
             LOG_ERROR( "Boot tile blit does not match, the loadscrn picture stays in the top-left corner" );
 
         const auto window_draw = game::menu::WINDOW_DRAW.m_Address.Get();
-        const std::string_view window_signature = hook::MatchBytes( window_draw, game::menu::WINDOW_DRAW.m_Signature )
-            ? game::menu::WINDOW_DRAW.m_Signature
-            : game::menu::WINDOW_DRAW_MOV;
+        std::string_view window_signature = game::menu::WINDOW_DRAW.m_Signature;
+
+        if (!hook::MatchBytes( window_draw, window_signature ))
+        {
+            window_signature = hook::MatchBytes( window_draw, game::menu::WINDOW_DRAW_LEA )
+                ? game::menu::WINDOW_DRAW_LEA
+                : game::menu::WINDOW_DRAW_MOV;
+        }
+
         m_WindowHook = hook::CreateInline( "MenuWindowDraw", window_draw, window_signature,
             reinterpret_cast<void *>( &WindowDrawHook ) );
 
@@ -1266,6 +1615,22 @@ namespace nfs5
 
         if (!m_BackgroundPaintHook || !m_BackgroundPaintEndHook)
             LOG_ERROR( "Menu background paint does not match, background tiles may keep the UI stretch" );
+
+        m_ShapeNodeHook = hook::CreateInline( "MenuShapeNode", game::menu::SHAPE_NODE_ALLOC.m_Address,
+            game::menu::SHAPE_NODE_ALLOC.m_Signature, reinterpret_cast<void *>( &ShapeNodeHook ) );
+        m_ShapeFlushHook = hook::CreateInline( "MenuShapeFlush", game::menu::SHAPE_FLUSH.m_Address,
+            game::menu::SHAPE_FLUSH.m_Signature, reinterpret_cast<void *>( &ShapeFlushHook ) );
+        m_ShapeDepthHook = hook::CreateInline( "MenuShapeDepth", game::menu::SHAPE_SUBMIT_DEPTH.m_Address,
+            game::menu::SHAPE_SUBMIT_DEPTH.m_Signature, reinterpret_cast<void *>( &ShapeDepthHook ) );
+        m_ShapeStateHook = hook::CreateInline( "MenuShapeState", game::menu::SHAPE_SUBMIT_STATE.m_Address,
+            game::menu::SHAPE_SUBMIT_STATE.m_Signature, reinterpret_cast<void *>( &ShapeStateHook ) );
+        m_ShapeDrawHook = hook::CreateInline( "MenuShapeDraw", game::menu::SHAPE_SUBMIT_DRAW.m_Address,
+            game::menu::SHAPE_SUBMIT_DRAW.m_Signature, reinterpret_cast<void *>( &ShapeDrawHook ) );
+        m_ShapeBatchHook = hook::CreateInline( "MenuShapeBatch", game::menu::SHAPE_BATCH_DRAW.m_Address,
+            game::menu::SHAPE_BATCH_DRAW.m_Signature, reinterpret_cast<void *>( &ShapeBatchHook ) );
+
+        if (!m_ShapeNodeHook || !m_ShapeFlushHook || !m_ShapeDepthHook || !m_ShapeStateHook || !m_ShapeDrawHook || !m_ShapeBatchHook)
+            LOG_ERROR( "Menu shape submit does not match, background tiles may keep the UI stretch" );
 
         game::ThrashDriver::GetInstance().AddLoadListener( [this] ( HMODULE module )
         {
@@ -1289,12 +1654,23 @@ namespace nfs5
         m_FrontEndPaintHook.reset();
         m_BackgroundPaintEndHook.reset();
         m_BackgroundPaintHook.reset();
+        m_ShapeBatchHook.reset();
+        m_ShapeDrawHook.reset();
+        m_ShapeStateHook.reset();
+        m_ShapeDepthHook.reset();
+        m_ShapeFlushHook.reset();
+        m_ShapeNodeHook.reset();
         m_WindowHook.reset();
         m_BootTileHook.reset();
         m_ShapeHook.reset();
         m_MouseHook.reset();
         s_BackgroundPaint = false;
         s_BackgroundDrawDepth = 0;
+        s_BackgroundSubmit = false;
+        s_FlushDepth = 0;
+        s_BackgroundSerials.clear();
+        s_BackgroundBatches.clear();
+        s_BackgroundBatchIndex = 0;
         m_Installed = false;
     }
 }

@@ -39,6 +39,12 @@ namespace nfs5
         std::unique_ptr<safetyhook::InlineHook> m_BootTileHook;
         std::unique_ptr<safetyhook::InlineHook> m_WindowHook;
         std::unique_ptr<safetyhook::InlineHook> m_FrontEndPaintHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeNodeHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeFlushHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeDepthHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeStateHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeDrawHook;
+        std::unique_ptr<safetyhook::InlineHook> m_ShapeBatchHook;
         std::unique_ptr<safetyhook::InlineHook> m_BackgroundDrawHook;
         void * m_BackgroundDrawTarget = nullptr;
         std::unique_ptr<safetyhook::MidHook> m_BackgroundPaintHook;
@@ -102,6 +108,42 @@ namespace nfs5
             void * self,
             void * edx,
             void * paint
+        );
+
+        static void * __fastcall ShapeNodeHook(
+            void * self,
+            void * edx,
+            void * record
+        );
+
+        static void __cdecl ShapeFlushHook();
+
+        static void __fastcall ShapeDepthHook(
+            void * self,
+            void * edx,
+            std::uint32_t depth
+        );
+
+        static void __fastcall ShapeStateHook(
+            void * self,
+            void * edx,
+            std::uint32_t state
+        );
+
+        static void __fastcall ShapeDrawHook(
+            void * self,
+            void * edx,
+            std::uint32_t x,
+            std::uint32_t y,
+            std::uint32_t extra
+        );
+
+        static void __fastcall ShapeBatchHook(
+            void * self,
+            void * edx,
+            void * batch,
+            int mode,
+            int count
         );
 
         static void BackgroundPaintHook(

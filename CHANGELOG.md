@@ -10,6 +10,7 @@
 - The boot picture `FEData\Art\loadscrn.fsh` is scaled uniformly to the screen height and centered. The 552x47 `porsche.fsh` wordmark is left as it is.
 - Every menu background keeps its FSH tile order and uses one uniform cover zoom. The stock bottom black bar stays on the menu UI and is drawn on every menu.
 - Menu backgrounds zoom with their own aspect ratio until they cover the live screen. On screens wider than 16:9 the sides fill and the top and bottom crop. The zoom is not held inside the 16:9 controls.
+- Menu background tiles are queued while the background window paints and submitted later. The cover zoom is applied when those queued tiles are submitted, so they no longer keep the 16:9 UI stretch.
 
 ## 1.4.0 (2026-11-23)
 
